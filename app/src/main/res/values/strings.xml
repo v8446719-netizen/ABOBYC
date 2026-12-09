@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ABOBYC</string>
+    <string name="access_desc">Позволяет ABOBYC по вашей голосовой команде нажимать кнопки, прокручивать экран, вводить текст и выполнять действия Домой / Назад / Недавние. Содержимое экрана никуда не отправляется.</string>
+</resources>

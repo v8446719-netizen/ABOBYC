@@ -1,0 +1,47 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.abobyc.assistant"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.abobyc.assistant"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 1
+        versionName = "0.1"
+    }
+
+    signingConfigs {
+        create("release") {
+            // Постоянный ключ: обновления ставятся поверх прошлой версии
+            storeFile = file("release.jks")
+            storePassword = "abobyc123"
+            keyAlias = "abobyc"
+            keyPassword = "abobyc123"
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
