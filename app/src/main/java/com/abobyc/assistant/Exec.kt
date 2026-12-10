@@ -320,6 +320,13 @@ object Exec {
                     }
                 }
                 if (c == null) c = findContact(ctx, a.arg)
+                // Открыт чужой чат: «напиши привет» вводится в поле сообщения
+                if (c == null || a.arg2.isBlank()) {
+                    val msg = words.joinToString(" ")
+                    if (AbobycAccess.inst?.typeInOtherApp(msg) == true) {
+                        return Res(true, "Ввёл «" + msg + "». Скажите «нажми отправить»")
+                    }
+                }
                 if (c == null) {
                     return Res(false, "Не нашёл контакт «" + a.arg + "» (проверьте доступ к контактам)")
                 }

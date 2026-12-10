@@ -90,6 +90,26 @@ class AbobycAccess : AccessibilityService() {
         return true
     }
 
+    fun typeInOtherApp(text: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() == packageName) return false
+        val f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: editable(root, 0) ?: return false
+        if (!f.isEditable || f.isPassword) return false
+        val b = Bundle()
+        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        return f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
+    }
+
+    private fun editable(n: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+        if (n.isEditable && n.isVisibleToUser) return n
+        if (depth > 40) return null
+        for (i in 0 until n.childCount) {
+            val found = editable(n.getChild(i) ?: continue, depth + 1)
+            if (found != null) return found
+        }
+        return null
+    }
+
     fun typeText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false

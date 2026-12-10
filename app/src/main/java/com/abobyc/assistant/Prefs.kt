@@ -82,6 +82,14 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("noise", 1)
         set(v) { sp.edit().putInt("noise", v).apply() }
 
+    var voice: Int
+        get() = sp.getInt("voice", 0)
+        set(v) { sp.edit().putInt("voice", v).apply() }
+
+    var wakeWords: String
+        get() = sp.getString("wake_words", null) ?: "абобус"
+        set(v) { sp.edit().putString("wake_words", v).apply() }
+
     var theme: Int
         get() = sp.getInt("theme", 0)
         set(v) { sp.edit().putInt("theme", v).apply() }

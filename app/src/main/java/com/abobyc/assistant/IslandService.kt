@@ -78,11 +78,14 @@ class IslandService : Service(), Voice.Callback {
     }
 
     private val idleText = "ABOBYC · нажмите и говорите"
-    private val wakeText = "ABOBYC · скажите «Абобыч…»"
+    private fun words(): List<String> =
+        Prefs(this).wakeWords.lowercase().split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("абобус") }
 
-    private val wakeRe = Regex(
-        "^(?:эй\\s+|привет\\s+|окей\\s+|ok\\s+)?(?:а\\s?бо[бп][ыи][чш]|обобыч|абобик|кортекс)[,.!\\s]*(.*)$"
-    )
+    private val wakeText: String
+        get() = "ABOBYC · скажите «" + words()[0] + "…»"
+
+    private val wakeRe: Regex
+        get() = Regex("^(?:эй\\s+|привет\\s+|окей\\s+)?(?:" + words().joinToString("|") { Regex.escape(it) } + ")(?![а-яёa-z])[,.!\\s]*(.*)$")
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -134,7 +137,8 @@ class IslandService : Service(), Voice.Callback {
 
     private fun buildPill() {
         val pr = prefs ?: return
-        val m = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val acc = AbobycAccess.inst
+        val m = (acc ?: this).getSystemService(Context.WINDOW_SERVICE) as WindowManager
         wm = m
         scale = pr.islandScale.coerceIn(0.6f, 1.8f)
 
@@ -160,13 +164,17 @@ class IslandService : Service(), Voice.Callback {
 
         val params = WindowManager.LayoutParams(
             WRAP, WRAP,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            if (acc != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
         params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         params.x = pr.islandX
-        params.y = if (pr.islandY >= 0) pr.islandY else dp(34)
+        params.y = if (pr.islandY >= 0) pr.islandY else 0
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         lp = params
         applyScale()
 
@@ -180,6 +188,10 @@ class IslandService : Service(), Voice.Callback {
 
         p.setOnTouchListener { _, e -> onTouch(e) }
         m.addView(p, params)
+        p.alpha = 0f
+        p.scaleX = 0.3f
+        p.animate().alpha(1f).scaleX(1f).setDuration(450)
+            .setInterpolator(android.view.animation.OvershootInterpolator()).start()
         p.alpha = 0f
         p.scaleX = 0.7f
         p.scaleY = 0.7f
@@ -236,7 +248,7 @@ class IslandService : Service(), Voice.Callback {
         pr.islandY = -1
         pr.islandScale = 1f
         params.x = 0
-        params.y = dp(34)
+        params.y = 0
         scale = 1f
         applyScale()
     }

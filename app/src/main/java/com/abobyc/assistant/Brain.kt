@@ -24,6 +24,13 @@ object Brain {
 
     fun handle(ctx: Context, prefs: Prefs, text: String, done: (String) -> Unit) {
         if (ScreenHelp.handle(prefs, text, done)) return
+        // Вопросы и длинные фразы понимает ИИ; диктовка остаётся как есть
+        val t = text.trim()
+        val dictation = Regex("^(?:напиши|отправь|скинь|введи|напечатай|впиши|напомни)", RegexOption.IGNORE_CASE).containsMatchIn(t)
+        if (prefs.ai && !dictation && (t.endsWith("?") || t.split(Regex("\\s+")).size > 7)) {
+            viaAi(ctx, prefs, text, done)
+            return
+        }
         val acts = ArrayList<Act>()
         for (a in Parser.parse(text)) acts.add(resolve(a))
         val anyUnknown = acts.any { it.kind == "UNKNOWN" }
@@ -94,7 +101,17 @@ object Speaker {
     private var tts: TextToSpeech? = null
     private var ready = false
 
+    val names = arrayOf("Обычный", "Высокий", "Низкий", "Быстрый", "Робот", "Девчачий", "Аниме", "Мультяшка", "Бас", "Сонный")
+    private val pitch = floatArrayOf(1f, 1.5f, 0.65f, 1.05f, 0.4f, 1.7f, 2.0f, 2.4f, 0.45f, 0.8f)
+    private val rate = floatArrayOf(1f, 1.05f, 0.95f, 1.45f, 0.9f, 1.05f, 1.2f, 1.3f, 0.85f, 0.65f)
+    private var style = 0
+
+    fun setStyle(i: Int) {
+        style = i.coerceIn(0, names.size - 1)
+    }
+
     fun init(ctx: Context) {
+        setStyle(Prefs(ctx).voice)
         if (tts != null) return
         tts = TextToSpeech(ctx.applicationContext) { st ->
             if (st == TextToSpeech.SUCCESS) {
@@ -108,6 +125,8 @@ object Speaker {
         if (!ready) return
         val t = text.replace("✓", "").replace("✗", "").replace("⚠", "").replace("**", "").replace("\n", ". ").trim()
         if (t.isEmpty()) return
+        tts?.setPitch(pitch[style])
+        tts?.setSpeechRate(rate[style])
         tts?.speak(t.take(300), TextToSpeech.QUEUE_FLUSH, null, "abobyc")
     }
 }

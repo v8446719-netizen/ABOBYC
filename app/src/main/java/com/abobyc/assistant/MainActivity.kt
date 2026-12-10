@@ -828,6 +828,9 @@ class MainActivity : Activity(), Voice.Callback {
         pageBuilder = builder
         pageHolder.removeAllViews()
         val col = LinearLayout(this)
+        col.alpha = 0f
+        col.translationY = dp(40).toFloat()
+        col.animate().alpha(1f).translationY(0f).setDuration(280).start()
         col.orientation = LinearLayout.VERTICAL
         val head = LinearLayout(this)
         head.orientation = LinearLayout.HORIZONTAL
@@ -968,7 +971,26 @@ class MainActivity : Activity(), Voice.Callback {
         col.addView(switchRow("Озвучивать ответы", "Читать результат вслух", prefs.speak) { v ->
             prefs.speak = v
         })
-        col.addView(switchRow("Слушать слово «Абобыч» (экспериментально)", "Островок постоянно слушает микрофон и реагирует на «Абобыч, …». Расходует батарею, система может пищать при перезапуске распознавания.", prefs.wake) { v ->
+        col.addView(menuRow("Голос", Speaker.names[prefs.voice.coerceIn(0, Speaker.names.size - 1)]) {
+            AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Голос")
+                .setSingleChoiceItems(Speaker.names, prefs.voice.coerceIn(0, Speaker.names.size - 1)) { d, which ->
+                    prefs.voice = which
+                    Speaker.setStyle(which)
+                    Speaker.say("Привет! Теперь я говорю так")
+                    d.dismiss()
+                    openPage("Настройки") { settingsPage() }
+                }
+                .show()
+        })
+        col.addView(menuRow("Слова вызова", prefs.wakeWords) {
+            textDialog("Через запятую: добавьте, измените или удалите", prefs.wakeWords) { v ->
+                prefs.wakeWords = v.trim().ifEmpty { "абобус" }
+                if (IslandService.running) restartIsland()
+                openPage("Настройки") { settingsPage() }
+            }
+        })
+        col.addView(switchRow("Вызов голосом (экспериментально)", "Островок постоянно слушает микрофон и реагирует на ваши слова вызова. Расходует батарею, система может пищать при перезапуске распознавания.", prefs.wake) { v ->
             prefs.wake = v
             if (IslandService.running) restartIsland()
         })
