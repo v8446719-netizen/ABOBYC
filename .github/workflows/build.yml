@@ -1,47 +1,43 @@
 name: Build APK
-
 on:
   push:
     branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
+      - name: Unpack sources and key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "Нет секрета KEYSTORE_B64"; exit 1; }
+          if [ -f source.b64.txt ]; then
+            base64 -d -i source.b64.txt > /tmp/source.zip
+            ZIP=/tmp/source.zip
+          else
+            ZIP=$(ls ABOBYC-*.zip | sort -V | tail -n 1)
+          fi
+          unzip -q "$ZIP" -d src
+          echo "$KEYSTORE_B64" | base64 -d > src/app/release.jks
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-
-      - name: Accept Android licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
-
       - name: Build release APK
-        run: gradle assembleRelease
-
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk ABOBYC.apk
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ABOBYC-apk
-          path: ABOBYC.apk
-
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
+        run: |
+          cd src
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../ABOBYC.apk
+      - uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: ABOBYC (последняя сборка)
-          body: "Автоматическая сборка из ветки main. Скачайте ABOBYC.apk и установите."
           files: ABOBYC.apk
           make_latest: true
