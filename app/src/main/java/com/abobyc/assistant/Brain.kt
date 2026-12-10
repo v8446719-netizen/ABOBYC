@@ -4,72 +4,86 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import java.util.Locale
 
-/** Связывает разбор фразы, выполнение и ИИ-ответ. Колбэк всегда вызывается в главном потоке. */
+/** Связывает разбор фразы, выполнение и ИИ. Колбэк всегда вызывается в главном потоке. */
 object Brain {
     private val main = Handler(Looper.getMainLooper())
-    private val slow = setOf("OPEN", "SETTING", "URL", "SEARCH", "CALL", "SMS", "NAV", "ALARMS_UI")
+    private val slow = setOf("OPEN", "SETTING", "URL", "SEARCH", "CALL", "SMS", "NAV", "ALARMS_UI", "MAPS", "MAPSEARCH", "PLAY")
+    private val toggles = setOf("TORCH", "DND", "SETTING")
 
-    fun handle(ctx: Context, prefs: Prefs, text: String, done: (String) -> Unit) {
-        val acts = Parser.parse(text)
-        val allUnknown = acts.all { it.kind == "UNKNOWN" }
-        if (allUnknown) {
-            if (prefs.ai) {
-                Ai.ask(text, done)
-            } else {
-                done("Не понял команду. Скажите «что ты умеешь» или включите ИИ-ответы в настройках.")
-            }
-            return
-        }
-        runList(ctx, acts, 0, ArrayList(), done)
+    @Volatile
+    private var lastAct: Act? = null
+
+    private fun resolve(a: Act): Act {
+        if (a.kind != "BARE") return a
+        val l = lastAct
+        if (l != null) return l.copy(n = a.n)
+        return Act("SAY", "Что именно? Например: «выключи фонарик»")
     }
 
-    private fun runList(ctx: Context, acts: List<Act>, idx: Int, out: MutableList<String>, done: (String) -> Unit) {
+    fun handle(ctx: Context, prefs: Prefs, text: String, done: (String) -> Unit) {
+        val acts = ArrayList<Act>()
+        for (a in Parser.parse(text)) acts.add(resolve(a))
+        val anyUnknown = acts.any { it.kind == "UNKNOWN" }
+        if (anyUnknown && prefs.ai) {
+            viaAi(ctx, prefs, text, done)
+            return
+        }
+        if (anyUnknown && acts.all { it.kind == "UNKNOWN" }) {
+            done("Не понял команду. Скажите «что ты умеешь» или включите ИИ в настройках.")
+            return
+        }
+        runList(ctx, prefs, acts, 0, ArrayList(), "", done)
+    }
+
+    private fun viaAi(ctx: Context, prefs: Prefs, text: String, done: (String) -> Unit) {
+        val all = prefs.chat()
+        var end = all.size
+        if (end > 0 && all[end - 1].role == "u" && all[end - 1].text == text) end--
+        val hist = ArrayList<Msg>()
+        for (i in maxOf(0, end - 8) until end) hist.add(all[i])
+        Ai.ask(prefs, hist, text) { r ->
+            val er = r.error
+            if (er != null) {
+                done("⚠ " + er)
+            } else if (r.actions.isEmpty()) {
+                done(if (r.reply.isNotEmpty()) r.reply else "Не знаю, что ответить.")
+            } else {
+                runList(ctx, prefs, r.actions, 0, ArrayList(), r.reply, done)
+            }
+        }
+    }
+
+    private fun runList(
+        ctx: Context, prefs: Prefs, acts: List<Act>, idx: Int,
+        out: MutableList<String>, head: String, done: (String) -> Unit
+    ) {
         if (idx >= acts.size) {
-            done(out.joinToString("\n"))
+            val body = out.joinToString("\n")
+            done(if (head.isEmpty()) body else if (body.isEmpty()) head else head + "\n" + body)
             return
         }
         val a = acts[idx]
-        val r = Exec.run(ctx, a)
-        out.add((if (r.ok) "✓ " else "✗ ") + r.msg)
-        val last = idx == acts.size - 1
-        val delay = if (!last && slow.contains(a.kind)) 1500L else 120L
-        main.postDelayed({ runList(ctx, acts, idx + 1, out, done) }, delay)
-    }
-}
-
-/** Бесплатный ИИ-ответ без ключа (сторонний сервис pollinations.ai). Может быть нестабилен. */
-object Ai {
-    fun ask(prompt: String, cb: (String) -> Unit) {
-        Thread {
-            var out = ""
-            try {
-                val p = URLEncoder.encode(prompt.take(800), "UTF-8").replace("+", "%20")
-                val sys = URLEncoder.encode(
-                    "Ты — голосовой ассистент ABOBYC на Android. Отвечай по-русски, коротко и по делу.", "UTF-8"
-                ).replace("+", "%20")
-                val url = URL("https://text.pollinations.ai/" + p + "?system=" + sys)
-                val c = url.openConnection() as HttpURLConnection
-                c.connectTimeout = 15000
-                c.readTimeout = 40000
-                c.setRequestProperty("User-Agent", "ABOBYC/0.1")
-                val code = c.responseCode
-                out = if (code in 200..299) {
-                    c.inputStream.bufferedReader().use { it.readText() }.trim()
-                } else {
-                    "ИИ вернул ошибку $code"
+        val isLast = idx == acts.size - 1
+        if (a.kind == "WEATHER") {
+            val city = if (a.arg.isNotBlank()) a.arg else prefs.city
+            if (city.isBlank()) {
+                out.add("✗ Укажите город: «погода в Москве» или задайте его в настройках")
+                main.postDelayed({ runList(ctx, prefs, acts, idx + 1, out, head, done) }, 100L)
+            } else {
+                Weather.fetch(city) { txt ->
+                    out.add("✓ " + txt)
+                    main.postDelayed({ runList(ctx, prefs, acts, idx + 1, out, head, done) }, 100L)
                 }
-                c.disconnect()
-            } catch (e: Exception) {
-                out = "ИИ сейчас недоступен (" + (e.message ?: "нет сети") + ")"
             }
-            if (out.isEmpty()) out = "Пустой ответ от ИИ"
-            Handler(Looper.getMainLooper()).post { cb(out) }
-        }.start()
+            return
+        }
+        val r = Exec.run(ctx, a)
+        if (r.ok && toggles.contains(a.kind)) lastAct = a
+        out.add((if (r.ok) "✓ " else "✗ ") + r.msg)
+        val delay = if (!isLast && slow.contains(a.kind)) 1500L else 120L
+        main.postDelayed({ runList(ctx, prefs, acts, idx + 1, out, head, done) }, delay)
     }
 }
 
@@ -90,7 +104,7 @@ object Speaker {
 
     fun say(text: String) {
         if (!ready) return
-        val t = text.replace("✓", "").replace("✗", "").replace("\n", ". ").trim()
+        val t = text.replace("✓", "").replace("✗", "").replace("⚠", "").replace("**", "").replace("\n", ". ").trim()
         if (t.isEmpty()) return
         tts?.speak(t.take(300), TextToSpeech.QUEUE_FLUSH, null, "abobyc")
     }

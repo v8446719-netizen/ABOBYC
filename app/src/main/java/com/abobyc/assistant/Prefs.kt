@@ -27,6 +27,46 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("speak", true)
         set(v) { sp.edit().putBoolean("speak", v).apply() }
 
+    var aiProvider: Int
+        get() = sp.getInt("aiProvider", 0)
+        set(v) { sp.edit().putInt("aiProvider", v).apply() }
+
+    var aiKey: String
+        get() = sp.getString("aiKey", "") ?: ""
+        set(v) { sp.edit().putString("aiKey", v).apply() }
+
+    var aiModel: String
+        get() = sp.getString("aiModel", "") ?: ""
+        set(v) { sp.edit().putString("aiModel", v).apply() }
+
+    var aiUrl: String
+        get() = sp.getString("aiUrl", "") ?: ""
+        set(v) { sp.edit().putString("aiUrl", v).apply() }
+
+    var city: String
+        get() = sp.getString("city", "") ?: ""
+        set(v) { sp.edit().putString("city", v).apply() }
+
+    var wake: Boolean
+        get() = sp.getBoolean("wake", false)
+        set(v) { sp.edit().putBoolean("wake", v).apply() }
+
+    fun notes(): MutableList<String> {
+        val out = ArrayList<String>()
+        try {
+            val a = JSONArray(sp.getString("notes", "[]"))
+            for (i in 0 until a.length()) out.add(a.getString(i))
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    fun saveNotes(l: List<String>) {
+        val a = JSONArray()
+        for (s in l) a.put(s)
+        sp.edit().putString("notes", a.toString()).apply()
+    }
+
     fun chat(): MutableList<Msg> {
         val out = ArrayList<Msg>()
         try {

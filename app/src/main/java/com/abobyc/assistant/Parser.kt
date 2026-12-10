@@ -21,7 +21,7 @@ object Parser {
         "включи|выключи|отключи|убавь|прибавь|увеличь|уменьши|поставь|установи|открой|запусти|позвони|набери|" +
             "напиши|отправь|найди|загугли|поищи|покажи|напомни|нажми|кликни|тапни|прокрути|пролистай|вернись|" +
             "сделай|заблокируй|введи|напечатай|скажи|верни|вруби|выруби|подключи|сними|сфотографируй|листай|" +
-            "останови|продолжи|сделай"
+            "останови|продолжи|сделай|запомни|запиши|скопируй|посчитай|вычисли|проложи|построй|сыграй|расскажи"
 
     private val splitRe = Regex(
         "\\s*(?:[,;]|\\sи\\s+(?=(?:" + VERBS + ")(?:\\s|$))|\\sа потом\\s|\\sпотом\\s|\\sзатем\\s|\\sпосле этого\\s)\\s*",
@@ -147,8 +147,22 @@ object Parser {
         val onOff = if (off) 0 else 1
         val toggle = Regex("^(включи|выключи|отключи|вруби|выруби|подключи|отсоедини)").containsMatchIn(l)
 
+        // Просто «выключи» / «включи» — про последнее переключённое
+        if (Regex("^(включи|выключи|отключи|вруби|выруби|останови)$").containsMatchIn(l)) return Act("BARE", n = onOff)
+
         // Фонарик
         if (l.contains("фонар") || l.contains("вспышк")) return Act("TORCH", n = onOff)
+
+        // Погода
+        if (Regex("погод|какая температура|что по погоде|нужен ли зонт|будет ли дождь").containsMatchIn(l)) {
+            val stop = setOf(
+                "какая", "какой", "сегодня", "сейчас", "завтра", "погода", "погоду", "погоде", "в", "во", "на", "улице",
+                "скажи", "покажи", "узнай", "мне", "что", "по", "будет", "ли", "дождь", "температура", "градусов",
+                "там", "у", "нас", "городе", "город", "а", "какое", "нужен", "зонт", "прогноз", "подскажи"
+            )
+            val words = l.replace(Regex("[?!.,]"), " ").split(" ").filter { it.isNotEmpty() && !stop.contains(it) }
+            return Act("WEATHER", words.joinToString(" "))
+        }
 
         // Будильник
         if (l.contains("будильник")) {
@@ -240,6 +254,12 @@ object Parser {
         if (Regex("геолокац|местоположен|gps|гпс").containsMatchIn(l)) return Act("SETTING", "loc", n = onOff)
         if (l.contains("nfc") || l.contains("нфс")) return Act("SETTING", "nfc", n = onOff)
 
+        // Найти и включить конкретную песню / видео (поиск в YouTube)
+        val play = Regex(
+            "^(?:включи|поставь|запусти|врубай|сыграй)\\s+(?:мне\\s+)?(?:песню|трек|композицию|клип|видео)\\s+(.+)$", I
+        ).find(seg)
+        if (play != null) return Act("PLAY", play.groupValues[1].trim())
+
         // Музыка
         if (Regex("следующ[а-я]+ (трек|песн|композиц)|переключи (трек|песн)|^дальше$").containsMatchIn(l)) {
             return Act("MEDIA", "next")
@@ -269,6 +289,8 @@ object Parser {
             return if (Regex("вверх|наверх|назад").containsMatchIn(l)) Act("SCROLL", "up") else Act("SCROLL", "down")
         }
 
+        if (Regex("^(?:сделай фото|сфотографируй|сделай снимок|сними фото)").containsMatchIn(l)) return Act("OPEN", "камера")
+
         // Нажать на что-то по тексту
         val click = Regex("^(?:нажми|кликни|тапни|ткни|выбери)(?:\\s+(?:на|в))?\\s+(.+)$", I).find(seg)
         if (click != null) return Act("CLICK", click.groupValues[1].trim())
@@ -294,6 +316,32 @@ object Parser {
         ).find(seg)
         if (url != null) return Act("URL", url.groupValues[1].trim())
 
+        // Маршрут и карты
+        val route = Regex(
+            "^(?:(?:проложи|построй|построить|покажи)\\s+)?маршрут\\s+(?:до|к|в|на)\\s+(.+)$|^как\\s+(?:доехать|добраться|пройти)\\s+(?:до|в|к|на)\\s+(.+)$|^(?:навигация|навигатор|поехали)\\s+(?:до|в|к|на)?\\s*(.+)$", I
+        ).find(seg)
+        if (route != null) {
+            val to = route.groupValues[1] + route.groupValues[2] + route.groupValues[3]
+            return Act("MAPS", to.trim())
+        }
+        val onMap = Regex("^(?:найди|покажи)\\s+на карте\\s+(.+)$|^(?:найди|покажи|где)\\s+(?:ближайш[а-я]+|рядом)\\s+(.+)$", I).find(seg)
+        if (onMap != null) return Act("MAPSEARCH", (onMap.groupValues[1] + onMap.groupValues[2]).trim())
+
+        // Заметки и буфер обмена
+        if (Regex("^(?:покажи|прочитай|открой|мои)?\\s*заметки$").containsMatchIn(l)) return Act("NOTES_SHOW")
+        if (Regex("^(?:удали|очисти)\\s+(?:все\\s+)?заметки$").containsMatchIn(l)) return Act("NOTES_CLEAR")
+        val note = Regex("^(?:запомни|запиши|заметка|сделай заметку|добавь заметку)\\s*:?\\s*(.+)$", I).find(seg)
+        if (note != null) return Act("NOTE", note.groupValues[1].trim())
+        val copy = Regex("^(?:скопируй|копируй)\\s+(.+)$", I).find(seg)
+        if (copy != null) return Act("COPY", copy.groupValues[1].trim())
+
+        // Калькулятор
+        val calc = Regex("^(?:сколько будет|посчитай|вычисли|реши|сколько)\\s+(.+)$", I).find(seg)
+        if (calc != null) {
+            val e = Calc.fromWords(calc.groupValues[1])
+            if (Calc.eval(e) != null) return Act("CALC", e)
+        }
+
         // Поиск
         val search = Regex(
             "^(?:найди|загугли|поищи|погугли)\\s+(?:мне\\s+)?(?:в\\s+(?:гугле|гугл|интернете|интернет|google|яндексе|сети)\\s+)?(.+)$", I
@@ -306,7 +354,16 @@ object Parser {
             return Act("DATE")
         }
         if (Regex("заряд|сколько процентов|уровень батареи|сколько батареи").containsMatchIn(l)) return Act("BATTERY")
-        if (Regex("^(что ты умеешь|помощь|help|команды)$").containsMatchIn(l)) return Act("HELP")
+        if (Regex("^(что ты умеешь|что умеешь|помощь|help|команды)$").containsMatchIn(l)) return Act("HELP")
+        if (Regex("как (твои )?дела|как ты там|как жизнь|как настроение").containsMatchIn(l)) {
+            return Act("SAY", "Отлично, готов помогать! Что сделать?")
+        }
+        if (Regex("ты тут|ты здесь|ты слышишь|ты работаешь|^алло").containsMatchIn(l)) return Act("SAY", "Да, я тут! Чем помочь?")
+        if (Regex("кто ты|как тебя зовут|ты кто").containsMatchIn(l)) {
+            return Act("SAY", "Я ABOBYC — голосовой помощник для вашего телефона. Скажите «что ты умеешь», и покажу примеры.")
+        }
+        if (Regex("^(спасибо|благодарю|спс)").containsMatchIn(l)) return Act("SAY", "Пожалуйста!")
+        if (Regex("^(пока|до свидания|до встречи)").containsMatchIn(l)) return Act("SAY", "Пока! Я рядом, если что.")
         if (Regex("^(привет|здравствуй|здравствуйте|добрый день|добрый вечер|доброе утро|хай)").containsMatchIn(l)) {
             return Act("SAY", "Привет! Чем помочь?")
         }

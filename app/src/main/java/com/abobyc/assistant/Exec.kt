@@ -2,6 +2,8 @@ package com.abobyc.assistant
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -331,6 +333,57 @@ object Exec {
                 return Res(true, "Заряд батареи: $p%")
             }
 
+            "MAPS" -> {
+                val u = "https://www.google.com/maps/dir/?api=1&destination=" + URLEncoder.encode(a.arg, "UTF-8")
+                start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+                return Res(true, "Строю маршрут до «" + a.arg + "»")
+            }
+
+            "MAPSEARCH" -> {
+                val u = "https://www.google.com/maps/search/?api=1&query=" + URLEncoder.encode(a.arg, "UTF-8")
+                start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+                return Res(true, "Ищу на карте: " + a.arg)
+            }
+
+            "PLAY" -> {
+                val u = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(a.arg, "UTF-8")
+                start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+                return Res(true, "Ищу в YouTube: " + a.arg)
+            }
+
+            "NOTE" -> {
+                val p = Prefs(ctx)
+                val l = p.notes()
+                l.add(a.arg)
+                p.saveNotes(l)
+                return Res(true, "Записал: " + a.arg)
+            }
+
+            "NOTES_SHOW" -> {
+                val l = Prefs(ctx).notes()
+                if (l.isEmpty()) return Res(true, "Заметок пока нет. Скажите: «запомни купить хлеб»")
+                val sb = StringBuilder("Ваши заметки:")
+                for (i in l.indices) sb.append("\n").append(i + 1).append(". ").append(l[i])
+                return Res(true, sb.toString())
+            }
+
+            "NOTES_CLEAR" -> {
+                Prefs(ctx).saveNotes(ArrayList<String>())
+                return Res(true, "Заметки удалены")
+            }
+
+            "COPY" -> {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("ABOBYC", a.arg))
+                return Res(true, "Скопировал в буфер обмена")
+            }
+
+            "CALC" -> {
+                val e = if (Calc.eval(a.arg) != null) a.arg else Calc.fromWords(a.arg)
+                val v = Calc.eval(e) ?: return Res(false, "Не смог посчитать «" + a.arg + "»")
+                return Res(true, e + " = " + Calc.format(v))
+            }
+
             "OPEN" -> return openApp(ctx, a.arg)
 
             else -> return Res(false, "Не понял: «" + a.arg + "». Скажите «что ты умеешь» — покажу примеры")
@@ -431,6 +484,12 @@ object Exec {
             "• нажми на «Войти» / прокрути вниз / введи текст привет\n" +
             "• включи не беспокоить / открой Wi-Fi\n" +
             "• который час / сколько заряда\n" +
-            "Всё остальное я отвечу как ИИ-чат (если включено в настройках)."
+            "• какая погода в Москве\n" +
+            "• проложи маршрут до вокзала / найди рядом аптеку\n" +
+            "• включи песню Дождь (поиск в YouTube)\n" +
+            "• запомни купить хлеб / покажи заметки\n" +
+            "• сколько будет 15 процентов от 200\n" +
+            "• просто «выключи» — выключу то, что включали последним\n" +
+            "Всё остальное — вопросы, переводы, идеи — поймёт ИИ (нужен бесплатный ключ: Профиль → Настройки → ИИ)."
     }
 }

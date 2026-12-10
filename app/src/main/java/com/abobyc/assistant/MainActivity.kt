@@ -6,7 +6,18 @@ import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.animation.ObjectAnimator
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.view.HapticFeedbackConstants
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.widget.HorizontalScrollView
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -36,6 +47,10 @@ class MainActivity : Activity(), Voice.Callback {
     private lateinit var statusView: TextView
     private lateinit var navViews: Array<TextView>
     private lateinit var micBtn: TextView
+    private lateinit var wave: WaveView
+    private var micAnim: ObjectAnimator? = null
+    private var typing: View? = null
+    private var inputField: EditText? = null
 
     private var chatView: View? = null
     private var chatBox: LinearLayout? = null
@@ -48,11 +63,13 @@ class MainActivity : Activity(), Voice.Callback {
     private val ui = Handler(Looper.getMainLooper())
 
     private val templates = arrayOf(
-        arrayOf("Вечерний режим", "яркость на 20, громкость на 30, включи не беспокоить"),
-        arrayOf("Чтение", "яркость на 40, громкость на 20"),
-        arrayOf("Фонарик", "включи фонарик"),
-        arrayOf("Утро", "яркость на 70, громкость на 60, отключи не беспокоить"),
-        arrayOf("Тишина", "без звука, включи не беспокоить")
+        arrayOf("🌙 Вечерний режим", "яркость на 20, громкость на 30, включи не беспокоить"),
+        arrayOf("📖 Чтение", "яркость на 40, громкость на 20"),
+        arrayOf("🔦 Фонарик", "включи фонарик"),
+        arrayOf("☀️ Утро", "яркость на 70, громкость на 60, отключи не беспокоить"),
+        arrayOf("🤫 Тишина", "без звука, включи не беспокоить"),
+        arrayOf("🚗 В дорогу", "громкость на 80, включи bluetooth, какая погода, открой карты"),
+        arrayOf("😴 Спать", "яркость на 10, громкость на 0, включи не беспокоить, поставь будильник на 7:00")
     )
 
     // ---------- жизненный цикл ----------
@@ -91,19 +108,28 @@ class MainActivity : Activity(), Voice.Callback {
 
     private fun buildRoot() {
         val root = FrameLayout(this)
-        root.setBackgroundColor(C.BG)
+        val gd = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(C.BG2, C.BG))
+        root.background = gd
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
 
         val top = FrameLayout(this)
+        val pillRow = LinearLayout(this)
+        pillRow.orientation = LinearLayout.HORIZONTAL
+        pillRow.gravity = Gravity.CENTER_VERTICAL
+        pillRow.setPadding(dp(14), dp(6), dp(14), dp(6))
+        pillRow.background = bg(C.CARD, dp(20), 1, C.LINE)
+        wave = WaveView(this)
+        wave.visibility = View.GONE
+        val wlp = LinearLayout.LayoutParams(dp(24), dp(14))
+        wlp.rightMargin = dp(8)
+        pillRow.addView(wave, wlp)
         statusView = tv("ABOBYC · Готов", 12f, C.SUB)
-        statusView.gravity = Gravity.CENTER
-        statusView.setPadding(dp(14), dp(6), dp(14), dp(6))
-        statusView.background = bg(C.CARD, dp(20), 1, C.LINE)
+        pillRow.addView(statusView)
         val sl = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_HORIZONTAL)
-        sl.topMargin = dp(6)
+        sl.topMargin = dp(8)
         sl.bottomMargin = dp(6)
-        top.addView(statusView, sl)
+        top.addView(pillRow, sl)
         col.addView(top, LinearLayout.LayoutParams(MATCH, WRAP))
 
         content = FrameLayout(this)
@@ -123,7 +149,7 @@ class MainActivity : Activity(), Voice.Callback {
         val bar = LinearLayout(this)
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setBackgroundColor(C.BG)
+        bar.setBackgroundColor(Color.TRANSPARENT)
         bar.setPadding(dp(4), dp(6), dp(4), dp(10))
         val names = arrayOf("Чаты", "Вызов", "", "Сценарии", "Профиль")
         val icons = arrayOf("💬", "📞", "🎤", "⚡", "👤")
@@ -167,7 +193,10 @@ class MainActivity : Activity(), Voice.Callback {
         }
         content.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
         for (k in navViews.indices) {
-            if (k != 2) navViews[k].setTextColor(if (k == i) C.TEXT else C.SUB)
+            if (k != 2) {
+                navViews[k].setTextColor(if (k == i) C.TEXT else C.SUB)
+                navViews[k].background = if (k == i) bg(C.CARD, dp(16), 1, C.LINE) else null
+            }
         }
     }
 
@@ -180,6 +209,55 @@ class MainActivity : Activity(), Voice.Callback {
 
     private fun setStatus(s: String) {
         statusView.text = "ABOBYC · $s"
+    }
+
+    private fun setWave(on: Boolean) {
+        if (on) {
+            wave.visibility = View.VISIBLE
+            wave.start()
+        } else {
+            wave.stop()
+            wave.visibility = View.GONE
+        }
+    }
+
+    private fun pulse(on: Boolean) {
+        micAnim?.cancel()
+        micAnim = null
+        micBtn.scaleX = 1f
+        micBtn.scaleY = 1f
+        if (on) {
+            val a = ObjectAnimator.ofPropertyValuesHolder(
+                micBtn,
+                android.animation.PropertyValuesHolder.ofFloat("scaleX", 1f, 1.15f),
+                android.animation.PropertyValuesHolder.ofFloat("scaleY", 1f, 1.15f)
+            )
+            a.duration = 600
+            a.repeatCount = ObjectAnimator.INFINITE
+            a.repeatMode = ObjectAnimator.REVERSE
+            a.interpolator = AccelerateDecelerateInterpolator()
+            a.start()
+            micAnim = a
+        }
+    }
+
+    private fun restartIsland() {
+        stopService(Intent(this, IslandService::class.java))
+        ui.postDelayed({ startIslandIfPossible() }, 600)
+    }
+
+    private fun startIslandIfPossible() {
+        if (Settings.canDrawOverlays(this) && hasPerm(Manifest.permission.RECORD_AUDIO)) {
+            startForegroundService(Intent(this, IslandService::class.java))
+        } else {
+            toast("Нужны разрешения: микрофон и показ поверх окон")
+        }
+    }
+
+    private fun copyText(t: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("ABOBYC", t))
+        toast("Скопировано")
     }
 
     private fun toast(s: String) {
@@ -235,7 +313,12 @@ class MainActivity : Activity(), Voice.Callback {
     override fun onState(listening: Boolean) {
         this.listening = listening
         micBtn.text = if (listening) "■" else "🎤"
-        if (listening) setStatus("Слушаю…")
+        setWave(listening)
+        pulse(listening)
+        if (listening) {
+            setStatus("Слушаю…")
+            micBtn.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        }
     }
 
     override fun onPartial(t: String) {
@@ -289,6 +372,12 @@ class MainActivity : Activity(), Voice.Callback {
         heroV.gravity = Gravity.CENTER
         heroV.setPadding(dp(24), dp(48), dp(24), dp(24))
         val nm = prefs.name
+        val logo = tv("A", 34f, C.TEXT, true)
+        logo.gravity = Gravity.CENTER
+        logo.background = bg(Color.TRANSPARENT, dp(36), 3, C.TEXT)
+        val llp = LinearLayout.LayoutParams(dp(72), dp(72))
+        llp.bottomMargin = dp(16)
+        heroV.addView(logo, llp)
         val g = tv(greeting() + (if (nm.isNotEmpty()) ", $nm" else ""), 24f, C.TEXT, true)
         g.gravity = Gravity.CENTER
         heroV.addView(g)
@@ -298,6 +387,14 @@ class MainActivity : Activity(), Voice.Callback {
         list.addView(heroV, LinearLayout.LayoutParams(MATCH, WRAP))
 
         box.addView(sc, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        val chipScroll = HorizontalScrollView(this)
+        chipScroll.isHorizontalScrollBarEnabled = false
+        val chipRow = LinearLayout(this)
+        chipRow.orientation = LinearLayout.HORIZONTAL
+        chipRow.setPadding(dp(10), dp(4), dp(10), dp(2))
+        chipScroll.addView(chipRow, FrameLayout.LayoutParams(WRAP, WRAP))
+        box.addView(chipScroll, LinearLayout.LayoutParams(MATCH, WRAP))
 
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
@@ -322,6 +419,33 @@ class MainActivity : Activity(), Voice.Callback {
                 submit(s, null)
             }
         }
+        inputField = et
+        fun chip(label: String, send: String?, prefill: String) {
+            val c = tv(label, 13f, C.TEXT)
+            c.setPadding(dp(12), dp(7), dp(12), dp(7))
+            c.background = bg(C.CARD, dp(18), 1, C.LINE)
+            c.setOnClickListener {
+                if (send != null) {
+                    submit(send, null)
+                } else {
+                    et.setText(prefill)
+                    et.setSelection(prefill.length)
+                    et.requestFocus()
+                }
+            }
+            val lp = LinearLayout.LayoutParams(WRAP, WRAP)
+            lp.rightMargin = dp(6)
+            chipRow.addView(c, lp)
+        }
+        chip("🔦 Фонарик", "включи фонарик", "")
+        chip("🌤 Погода", "какая погода", "")
+        chip("⏰ Будильник", null, "поставь будильник на ")
+        chip("⏱ Таймер", null, "поставь таймер на ")
+        chip("🔔 Напомнить", null, "напомни через 10 минут ")
+        chip("🧮 Посчитать", null, "посчитай ")
+        chip("🎵 Музыка", null, "включи песню ")
+        chip("📝 Заметка", null, "запомни ")
+        chip("❓ Умею", "что ты умеешь", "")
         row.addView(et, LinearLayout.LayoutParams(0, WRAP, 1f))
         val slp = LinearLayout.LayoutParams(dp(44), dp(44))
         slp.leftMargin = dp(8)
@@ -337,20 +461,64 @@ class MainActivity : Activity(), Voice.Callback {
         return box
     }
 
+    private fun rich(text: String): CharSequence {
+        val out = SpannableStringBuilder()
+        val lines = text.split("\n")
+        for ((idx, ln) in lines.withIndex()) {
+            val st = out.length
+            out.append(md(ln))
+            if (ln.isNotEmpty()) {
+                val c = when (ln[0]) {
+                    '✓' -> C.OK
+                    '✗' -> C.BAD
+                    '⚠' -> Color.parseColor("#FFD60A")
+                    else -> 0
+                }
+                if (c != 0) out.setSpan(ForegroundColorSpan(c), st, st + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (idx < lines.size - 1) out.append("\n")
+        }
+        return out
+    }
+
     private fun addBubble(role: String, text: String) {
         val box = chatBox ?: return
         hero?.visibility = View.GONE
         val user = role == "u"
-        val b = tv(text, 15f, if (user) C.BG else C.TEXT)
+        val b = tv("", 15f, if (user) C.BG else C.TEXT)
+        b.text = if (user) text else rich(text)
         b.setPadding(dp(14), dp(10), dp(14), dp(10))
-        b.background = bg(if (user) C.TEXT else C.CARD, dp(18))
-        b.maxWidth = (resources.displayMetrics.widthPixels * 0.82f).toInt()
+        b.background = bg(if (user) C.TEXT else C.CARD, dp(18), if (user) 0 else 1, C.LINE)
+        b.maxWidth = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+        b.setOnLongClickListener {
+            copyText(text)
+            true
+        }
         val lp = LinearLayout.LayoutParams(WRAP, WRAP)
         lp.topMargin = dp(6)
         lp.bottomMargin = dp(2)
         lp.gravity = if (user) Gravity.END else Gravity.START
         box.addView(b, lp)
         chatScroll?.post { chatScroll?.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun showTyping() {
+        val box = chatBox ?: return
+        if (typing != null) return
+        val t = tv("Думаю…", 14f, C.SUB)
+        t.setPadding(dp(14), dp(10), dp(14), dp(10))
+        t.background = bg(C.CARD, dp(18), 1, C.LINE)
+        val lp = LinearLayout.LayoutParams(WRAP, WRAP)
+        lp.topMargin = dp(6)
+        box.addView(t, lp)
+        typing = t
+        chatScroll?.post { chatScroll?.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun hideTyping() {
+        val t = typing ?: return
+        chatBox?.removeView(t)
+        typing = null
     }
 
     private fun remember(role: String, text: String) {
@@ -365,7 +533,11 @@ class MainActivity : Activity(), Voice.Callback {
         addBubble("u", shown)
         remember("u", shown)
         setStatus("Выполняю…")
+        var finished = false
+        ui.postDelayed({ if (!finished) showTyping() }, 600)
         Brain.handle(this, prefs, text) { reply ->
+            finished = true
+            hideTyping()
             addBubble("a", reply)
             remember("a", reply)
             setStatus("Готово")
@@ -427,6 +599,10 @@ class MainActivity : Activity(), Voice.Callback {
 
         col.addView(menuRow("＋ Создать сценарий", "Название и команды через запятую") {
             scenarioDialog("", "")
+        })
+
+        col.addView(menuRow("✨ Создать с ИИ", "Опишите словами — ИИ составит команды") {
+            aiScenarioDialog()
         })
 
         col.addView(sectionTitle("Мои сценарии"))
@@ -501,6 +677,32 @@ class MainActivity : Activity(), Voice.Callback {
         return r
     }
 
+    private fun aiScenarioDialog() {
+        val et = EditText(this)
+        et.hint = "Например: сценарий для сна"
+        val box = LinearLayout(this)
+        box.setPadding(dp(20), dp(10), dp(20), 0)
+        box.addView(et, LinearLayout.LayoutParams(MATCH, WRAP))
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Сценарий с ИИ")
+            .setView(box)
+            .setPositiveButton("Составить") { _, _ ->
+                val d = et.text.toString().trim()
+                if (d.isNotEmpty()) {
+                    toast("Составляю…")
+                    Ai.scenario(prefs, d) { cmds, err ->
+                        if (cmds.isNullOrBlank()) {
+                            toast(err ?: "ИИ не ответил")
+                        } else {
+                            scenarioDialog(d.take(30), cmds)
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
     private fun scenarioDialog(initName: String, initCmds: String) {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
@@ -559,11 +761,12 @@ class MainActivity : Activity(), Voice.Callback {
         col.addView(head)
 
         col.addView(menuRow("Напоминания", "Созданные голосом") { openPage("Напоминания") { remindersPage() } })
-        col.addView(menuRow("Настройки", "ИИ-ответы, озвучка") { openPage("Настройки") { settingsPage() } })
+        col.addView(menuRow("Заметки", "Что вы просили запомнить") { openPage("Заметки") { notesPage() } })
+        col.addView(menuRow("Настройки", "ИИ, город, озвучка, слово «Абобыч»") { openPage("Настройки") { settingsPage() } })
         col.addView(menuRow("Данные и чаты", "История чата") { openPage("Данные и чаты") { dataPage() } })
         col.addView(menuRow("Разрешения Android", "Что нужно выдать для работы") { openPage("Разрешения Android") { permsPage() } })
         col.addView(menuRow("Что я умею", "Примеры команд") { openPage("Что я умею") { helpPage() } })
-        col.addView(menuRow("О приложении", "Версия 0.1") { openPage("О приложении") { aboutPage() } })
+        col.addView(menuRow("О приложении", "Версия 0.2") { openPage("О приложении") { aboutPage() } })
         return sc
     }
 
@@ -672,12 +875,109 @@ class MainActivity : Activity(), Voice.Callback {
 
     private fun settingsPage(): View {
         val col = vbox()
-        col.addView(switchRow("ИИ-ответы в чате", "Если фраза — не команда, ответит бесплатный ИИ (сервис pollinations.ai; текст вопроса уходит в интернет)", prefs.ai) { v ->
+        col.addView(sectionTitle("ИИ"))
+        col.addView(switchRow("ИИ-ответы", "Если фраза — не команда, ответит ИИ и сам выполнит действия. Текст вопроса уходит выбранному сервису.", prefs.ai) { v ->
             prefs.ai = v
+        })
+        val prov = Ai.providers[prefs.aiProvider.coerceIn(0, Ai.providers.size - 1)]
+        col.addView(menuRow("Сервис ИИ", prov.name) {
+            val names = Ai.providers.map { it.name }.toTypedArray()
+            AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Сервис ИИ")
+                .setSingleChoiceItems(names, prefs.aiProvider) { d, which ->
+                    prefs.aiProvider = which
+                    prefs.aiModel = ""
+                    d.dismiss()
+                    openPage("Настройки") { settingsPage() }
+                }
+                .show()
+        })
+        if (prov.needsKey) {
+            val k = prefs.aiKey
+            val masked = if (k.isEmpty()) "не задан" else "••••" + k.takeLast(4)
+            col.addView(menuRow("API-ключ", masked) {
+                textDialog("API-ключ", prefs.aiKey) { v ->
+                    prefs.aiKey = v.trim()
+                    openPage("Настройки") { settingsPage() }
+                }
+            })
+            if (prov.keyUrl.isNotEmpty()) {
+                col.addView(menuRow("Получить бесплатный ключ", prov.keyUrl) {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(prov.keyUrl)))
+                })
+            }
+        }
+        if (prefs.aiProvider == 3) {
+            col.addView(menuRow("Адрес сервера", if (prefs.aiUrl.isEmpty()) "не задан" else prefs.aiUrl) {
+                textDialog("URL …/v1/chat/completions", prefs.aiUrl) { v ->
+                    prefs.aiUrl = v.trim()
+                    openPage("Настройки") { settingsPage() }
+                }
+            })
+        }
+        if (prefs.aiProvider != 0) {
+            col.addView(menuRow("Модель", if (prefs.aiModel.isEmpty()) "по умолчанию" else prefs.aiModel) {
+                textDialog("Название модели (пусто — по умолчанию)", prefs.aiModel) { v ->
+                    prefs.aiModel = v.trim()
+                    openPage("Настройки") { settingsPage() }
+                }
+            })
+        }
+        col.addView(menuRow("Проверить ИИ", "Отправит тестовый вопрос") {
+            toast("Проверяю…")
+            Ai.ask(prefs, emptyList(), "Скажи одним словом: привет") { r ->
+                if (r.error != null) toast(r.error) else toast("ИИ работает: " + r.reply.take(60))
+            }
+        })
+
+        col.addView(sectionTitle("Общее"))
+        col.addView(menuRow("Город для погоды", if (prefs.city.isEmpty()) "не задан" else prefs.city) {
+            textDialog("Ваш город", prefs.city) { v ->
+                prefs.city = v.trim()
+                openPage("Настройки") { settingsPage() }
+            }
         })
         col.addView(switchRow("Озвучивать ответы", "Читать результат вслух", prefs.speak) { v ->
             prefs.speak = v
         })
+        col.addView(switchRow("Слушать слово «Абобыч» (экспериментально)", "Островок постоянно слушает микрофон и реагирует на «Абобыч, …». Расходует батарею, система может пищать при перезапуске распознавания.", prefs.wake) { v ->
+            prefs.wake = v
+            if (IslandService.running) restartIsland()
+        })
+        return col
+    }
+
+    private fun textDialog(title: String, init: String, onOk: (String) -> Unit) {
+        val et = EditText(this)
+        et.setText(init)
+        et.setSingleLine(true)
+        val box = LinearLayout(this)
+        box.setPadding(dp(20), dp(10), dp(20), 0)
+        box.addView(et, LinearLayout.LayoutParams(MATCH, WRAP))
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(title)
+            .setView(box)
+            .setPositiveButton("Сохранить") { _, _ -> onOk(et.text.toString()) }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun notesPage(): View {
+        val col = vbox()
+        val l = prefs.notes()
+        if (l.isEmpty()) {
+            col.addView(tv("Заметок нет. Скажите: «запомни купить хлеб».", 14f, C.SUB))
+        }
+        for ((idx, n) in l.withIndex()) {
+            col.addView(menuRow(n, "Нажмите, чтобы удалить") {
+                val cur = prefs.notes()
+                if (idx < cur.size) {
+                    cur.removeAt(idx)
+                    prefs.saveNotes(cur)
+                }
+                openPage("Заметки") { notesPage() }
+            })
+        }
         return col
     }
 
@@ -700,7 +1000,7 @@ class MainActivity : Activity(), Voice.Callback {
 
     private fun aboutPage(): View {
         val col = vbox()
-        col.addView(tv("ABOBYC 0.1", 20f, C.TEXT, true))
+        col.addView(tv("ABOBYC 0.2", 20f, C.TEXT, true))
         col.addView(
             tv(
                 "Голосовой помощник для Android. Бесплатно, без аккаунта и рекламы.\n\n" +
