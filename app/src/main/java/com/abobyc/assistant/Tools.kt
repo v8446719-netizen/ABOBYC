@@ -19,7 +19,7 @@ object Net {
         c.requestMethod = "GET"
         c.connectTimeout = timeoutMs
         c.readTimeout = timeoutMs
-        c.setRequestProperty("User-Agent", "ABOBYC/0.2")
+        c.setRequestProperty("User-Agent", "ABOBYC/0.3")
         val code = c.responseCode
         val stream = if (code in 200..299) c.inputStream else c.errorStream
         val text = if (stream != null) stream.bufferedReader().use { it.readText() } else ""
@@ -34,7 +34,7 @@ object Net {
         c.readTimeout = timeoutMs
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
-        c.setRequestProperty("User-Agent", "ABOBYC/0.2")
+        c.setRequestProperty("User-Agent", "ABOBYC/0.3")
         if (key.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer " + key)
         c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = c.responseCode

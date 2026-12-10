@@ -43,6 +43,7 @@ object Brain {
         if (end > 0 && all[end - 1].role == "u" && all[end - 1].text == text) end--
         val hist = ArrayList<Msg>()
         for (i in maxOf(0, end - 8) until end) hist.add(all[i])
+        Ai.apps = Exec.appLabels(ctx)
         Ai.ask(prefs, hist, text) { r ->
             val er = r.error
             if (er != null) {

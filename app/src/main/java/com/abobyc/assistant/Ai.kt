@@ -9,11 +9,13 @@ import java.util.Date
 import java.util.Locale
 
 data class Provider(
+    val id: String,
     val name: String,
     val url: String,
     val models: List<String>,
     val needsKey: Boolean,
-    val keyUrl: String
+    val keyUrl: String,
+    val note: String
 )
 
 data class AiResult(val reply: String, val actions: List<Act>, val error: String?)
@@ -22,24 +24,65 @@ data class AiResult(val reply: String, val actions: List<Act>, val error: String
 object Ai {
     val providers = listOf(
         Provider(
-            "Без ключа (pollinations, 1 вопрос в 30 сек)",
+            "poll", "Без ключа (pollinations)",
             "https://text.pollinations.ai/openai",
-            listOf("openai"), false, ""
+            listOf("openai"), false, "",
+            "Работает сразу, но не чаще 1 вопроса в 30 секунд"
         ),
         Provider(
-            "Google Gemini (бесплатный ключ, лучший вариант)",
+            "deepseek", "DeepSeek",
+            "https://api.deepseek.com/chat/completions",
+            listOf("deepseek-chat"), true,
+            "https://platform.deepseek.com/api_keys",
+            "VPN не нужен. Почти бесплатный (пополнение от 1 доллара)"
+        ),
+        Provider(
+            "gemini", "Google Gemini",
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"), true,
-            "https://aistudio.google.com/apikey"
+            listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.8-flash"), true,
+            "https://aistudio.google.com/apikey",
+            "Бесплатный ключ, очень умный. Может понадобиться VPN"
         ),
         Provider(
-            "Groq (бесплатный ключ, очень быстрый)",
+            "groq", "Groq",
             "https://api.groq.com/openai/v1/chat/completions",
-            listOf("llama-3.3-70b-versatile"), true,
-            "https://console.groq.com/keys"
+            listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant"), true,
+            "https://console.groq.com/keys",
+            "Бесплатный ключ, самый быстрый. Может понадобиться VPN"
         ),
-        Provider("Свой сервер (OpenAI-совместимый)", "", listOf(), true, "")
+        Provider(
+            "openrouter", "OpenRouter (бесплатные модели)",
+            "https://openrouter.ai/api/v1/chat/completions",
+            listOf(
+                "meta-llama/llama-3.3-70b-instruct:free",
+                "deepseek/deepseek-chat-v3-0324:free",
+                "google/gemini-2.0-flash-exp:free"
+            ), true,
+            "https://openrouter.ai/keys",
+            "Один бесплатный ключ — много моделей с пометкой :free"
+        ),
+        Provider(
+            "mistral", "Mistral",
+            "https://api.mistral.ai/v1/chat/completions",
+            listOf("mistral-small-latest"), true,
+            "https://console.mistral.ai/api-keys",
+            "Есть бесплатный тариф для экспериментов"
+        ),
+        Provider(
+            "cerebras", "Cerebras",
+            "https://api.cerebras.ai/v1/chat/completions",
+            listOf("llama-3.3-70b", "llama3.1-8b"), true,
+            "https://cloud.cerebras.ai",
+            "Бесплатный ключ, очень быстрый"
+        ),
+        Provider("custom", "Свой сервер (OpenAI-совместимый)", "", listOf(), true, "", "Любой адрес вида …/v1/chat/completions")
     )
+
+    fun byId(id: String): Provider = providers.firstOrNull { it.id == id } ?: providers[0]
+
+    /** Названия установленных приложений: ИИ выбирает из них точное имя для OPEN. */
+    @Volatile
+    var apps: String = ""
 
     private val allowed = setOf(
         "TORCH", "ALARM", "TIMER", "REMIND", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET", "VOL_DELTA",
@@ -68,6 +111,9 @@ object Ai {
             "SEARCH arg=запрос в Google; URL arg=адрес сайта; OPEN arg=название приложения; WEATHER arg=город; " +
             "MAPS arg=куда проложить маршрут; MAPSEARCH arg=что найти на карте; PLAY arg=песня или видео (поиск в YouTube); " +
             "NOTE arg=текст заметки; COPY arg=текст в буфер; CALC arg=выражение вроде 12*(3+4); TIME; DATE; BATTERY.\n" +
+            "Для OPEN бери название ТОЧНО из списка установленных приложений ниже (пользователь может говорить по-русски, например «аюграм» = AyuGram). " +
+            "Для CALL и SMS arg — имя так, как его назвал пользователь.\n" +
+            (if (apps.isNotEmpty()) "Установленные приложения: " + apps + "\n" else "") +
             "Для фактов и знаний отвечай сам в reply. Не придумывай kind вне списка."
     }
 
@@ -90,33 +136,51 @@ object Ai {
         return "openai"
     }
 
-    private fun errText(r: HttpRes, provider: Int): String {
+    private fun errText(r: HttpRes, p: Provider): String {
         return when (r.code) {
-            401, 403 -> "Ключ ИИ не подошёл (код " + r.code + "). Проверьте ключ в настройках."
-            402, 429 -> if (provider == 0) {
-                "Без ключа можно задавать 1 вопрос в 30 секунд. Подождите или добавьте свой бесплатный ключ (Профиль → Настройки → ИИ)."
+            401, 403 -> p.name + ": ключ не подошёл (код " + r.code + "). Проверьте ключ в настройках."
+            402 -> p.name + ": на счёте нет средств (код 402)."
+            429 -> if (p.id == "poll") {
+                "Без ключа можно задавать 1 вопрос в 30 секунд. Добавьте свой ключ (Профиль → Ключи ИИ)."
             } else {
-                "Лимит запросов ИИ исчерпан, подождите минуту."
+                p.name + ": лимит запросов исчерпан, подождите минуту."
             }
-            in 500..599 -> "Сервис ИИ сейчас перегружен (код " + r.code + "). Повторите позже или подключите свой ключ."
-            else -> "Ошибка ИИ " + r.code + ": " + r.text.take(160)
+            in 500..599 -> p.name + ": сервис перегружен (код " + r.code + ")."
+            else -> p.name + ": ошибка " + r.code + " " + r.text.take(120)
         }
     }
 
-    /** Возвращает (текст, ошибка). Вызывать из фонового потока. */
-    private fun complete(prefs: Prefs, system: String, history: List<Msg>, user: String): Pair<String?, String?> {
-        val p = providers[prefs.aiProvider.coerceIn(0, providers.size - 1)]
+    /** Порядок попыток: выбранный сервис, затем остальные с ключом, в конце — без ключа. */
+    private fun chain(prefs: Prefs): List<Provider> {
+        val sel = byId(prefs.aiProv)
+        val out = ArrayList<Provider>()
+        out.add(sel)
+        if (prefs.autoFallback) {
+            for (p in providers) {
+                if (p.id == sel.id || p.id == "custom" || p.id == "poll") continue
+                if (prefs.keyFor(p.id).isNotBlank()) out.add(p)
+            }
+            if (sel.id != "poll") out.add(providers[0])
+        }
+        return out
+    }
+
+    /** Один сервис. Возвращает (текст, ошибка). */
+    private fun callProvider(
+        prefs: Prefs, p: Provider, selected: Boolean, canWait: Boolean,
+        system: String, history: List<Msg>, user: String
+    ): Pair<String?, String?> {
         var url = if (p.url.isEmpty()) prefs.aiUrl.trim() else p.url
-        val key = prefs.aiKey.trim()
-        if (url.isEmpty()) return Pair(null, "Укажите адрес сервера: Профиль → Настройки → ИИ.")
+        val key = prefs.keyFor(p.id).trim()
+        if (url.isEmpty()) return Pair(null, "Укажите адрес сервера: Профиль → Ключи ИИ.")
         if (p.url.isEmpty() && !url.endsWith("/chat/completions")) url = url.trimEnd('/') + "/chat/completions"
         if (p.needsKey && key.isEmpty()) {
-            return Pair(null, "Нужен ключ ИИ. Получите бесплатный: Профиль → Настройки → ИИ → «Получить бесплатный ключ».")
+            return Pair(null, p.name + ": нужен ключ. Профиль → Ключи ИИ.")
         }
         val models = ArrayList<String>()
-        if (prefs.aiModel.isNotBlank()) {
+        if (selected && prefs.aiModel.isNotBlank()) {
             models.add(prefs.aiModel.trim())
-        } else if (prefs.aiProvider == 0) {
+        } else if (p.id == "poll") {
             models.add(pollModel())
         } else {
             models.addAll(p.models)
@@ -130,7 +194,7 @@ object Ai {
         }
         msgs.put(JSONObject().put("role", "user").put("content", user))
 
-        var lastErr = "нет ответа"
+        var lastErr = p.name + ": нет ответа"
         for (model in models) {
             var attempt = 0
             while (attempt < 2) {
@@ -139,7 +203,7 @@ object Ai {
                 val r = try {
                     Net.post(url, key, body)
                 } catch (e: Exception) {
-                    return Pair(null, "Нет связи с ИИ (" + (e.message ?: "сеть") + ")")
+                    return Pair(null, p.name + ": нет связи (" + (e.message ?: "сеть") + ")")
                 }
                 if (r.code in 200..299) {
                     try {
@@ -147,21 +211,39 @@ object Ai {
                             .getJSONObject("message").getString("content")
                         return Pair(c, null)
                     } catch (e: Exception) {
-                        lastErr = "ИИ вернул непонятный ответ"
+                        lastErr = p.name + ": непонятный ответ"
                         break
                     }
                 }
-                if ((r.code == 402 || r.code == 429) && prefs.aiProvider == 0 && attempt < 2 && r.retry in 1..35) {
+                if ((r.code == 402 || r.code == 429) && p.id == "poll" && canWait && attempt < 2 && r.retry in 1..35) {
                     Thread.sleep(r.retry * 1000L + 300L)
                     continue
                 }
-                lastErr = errText(r, prefs.aiProvider)
+                lastErr = errText(r, p)
                 if (r.code != 400 && r.code != 404) return Pair(null, lastErr)
                 break
             }
         }
         return Pair(null, lastErr)
     }
+
+    /** Возвращает (текст, ошибка). Вызывать из фонового потока. */
+    private fun complete(prefs: Prefs, system: String, history: List<Msg>, user: String): Pair<String?, String?> {
+        val list = chain(prefs)
+        var lastErr: String? = null
+        for ((i, p) in list.withIndex()) {
+            val r = callProvider(prefs, p, i == 0, i == list.size - 1, system, history, user)
+            if (r.first != null) {
+                lastUsed = p.name
+                return r
+            }
+            lastErr = r.second
+        }
+        return Pair(null, lastErr ?: "ИИ не ответил")
+    }
+
+    @Volatile
+    var lastUsed: String = ""
 
     private fun parsePlan(content: String): AiResult {
         val s = content.indexOf('{')

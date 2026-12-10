@@ -43,6 +43,65 @@ class Prefs(ctx: Context) {
         get() = sp.getString("aiUrl", "") ?: ""
         set(v) { sp.edit().putString("aiUrl", v).apply() }
 
+    /** Идентификатор выбранного ИИ-сервиса (со старых версий переносится из номера). */
+    var aiProv: String
+        get() = sp.getString("aiProv", null) ?: when (sp.getInt("aiProvider", 0)) {
+            1 -> "gemini"
+            2 -> "groq"
+            3 -> "custom"
+            else -> "poll"
+        }
+        set(v) { sp.edit().putString("aiProv", v).apply() }
+
+    private fun legacyId(): String = when (sp.getInt("aiProvider", 0)) {
+        1 -> "gemini"
+        2 -> "groq"
+        3 -> "custom"
+        else -> "poll"
+    }
+
+    /** Ключ для каждого сервиса хранится отдельно. */
+    fun keyFor(id: String): String {
+        val v = sp.getString("key_" + id, null)
+        if (v != null) return v
+        if (id == legacyId()) return sp.getString("aiKey", "") ?: ""
+        return ""
+    }
+
+    fun setKey(id: String, v: String) {
+        sp.edit().putString("key_" + id, v.trim()).apply()
+    }
+
+    /** Если выбранный сервис занят или упал, пробовать остальные, где есть ключ. */
+    var autoFallback: Boolean
+        get() = sp.getBoolean("autoFallback", true)
+        set(v) { sp.edit().putBoolean("autoFallback", v).apply() }
+
+    /** Шумоподавление: 0 выкл, 1 обычное, 2 сильное. */
+    var noise: Int
+        get() = sp.getInt("noise", 1)
+        set(v) { sp.edit().putInt("noise", v).apply() }
+
+    var theme: Int
+        get() = sp.getInt("theme", 0)
+        set(v) { sp.edit().putInt("theme", v).apply() }
+
+    var islandScale: Float
+        get() = sp.getFloat("isl_s", 1f)
+        set(v) { sp.edit().putFloat("isl_s", v).apply() }
+
+    var islandX: Int
+        get() = sp.getInt("isl_x", 0)
+        set(v) { sp.edit().putInt("isl_x", v).apply() }
+
+    var islandY: Int
+        get() = sp.getInt("isl_y", -1)
+        set(v) { sp.edit().putInt("isl_y", v).apply() }
+
+    var lastUpdateCheck: Long
+        get() = sp.getLong("upd_check", 0L)
+        set(v) { sp.edit().putLong("upd_check", v).apply() }
+
     var city: String
         get() = sp.getString("city", "") ?: ""
         set(v) { sp.edit().putString("city", v).apply() }

@@ -292,23 +292,28 @@ object Exec {
             }
 
             "CALL" -> {
-                val num = findNumber(ctx, a.arg)
-                if (num == null) {
+                val c = findContact(ctx, a.arg)
+                if (c == null) {
                     return Res(false, "Не нашёл контакт «" + a.arg + "» (проверьте доступ к контактам)")
                 }
-                start(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(num))))
-                return Res(true, "Набираю «" + a.arg + "» — нажмите вызов")
+                val uri = Uri.parse("tel:" + Uri.encode(c.second))
+                if (ctx.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+                    start(ctx, Intent(Intent.ACTION_CALL, uri))
+                    return Res(true, "Звоню: " + c.first)
+                }
+                start(ctx, Intent(Intent.ACTION_DIAL, uri))
+                return Res(true, "Набираю: " + c.first + " (выдайте разрешение на звонки в профиле, чтобы я звонил сам)")
             }
 
             "SMS" -> {
-                val num = findNumber(ctx, a.arg)
-                if (num == null) {
+                val c = findContact(ctx, a.arg)
+                if (c == null) {
                     return Res(false, "Не нашёл контакт «" + a.arg + "» (проверьте доступ к контактам)")
                 }
-                val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(num)))
+                val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(c.second)))
                 i.putExtra("sms_body", a.arg2)
                 start(ctx, i)
-                return Res(true, "Подготовил сообщение для «" + a.arg + "» — нажмите «Отправить»")
+                return Res(true, "Сообщение для «" + c.first + "» готово: нажмите «Отправить»")
             }
 
             "SEARCH" -> {
@@ -394,6 +399,38 @@ object Exec {
         return s.lowercase(RU).replace('ё', 'е').replace(Regex("[^a-zа-я0-9]"), "")
     }
 
+    private class AppInfo(val label: String, val pkg: String)
+
+    private var appCache: List<AppInfo> = emptyList()
+    private var appCacheAt = 0L
+
+    private fun apps(ctx: Context): List<AppInfo> {
+        val now = System.currentTimeMillis()
+        if (appCache.isNotEmpty() && now - appCacheAt < 60000L) return appCache
+        val pm = ctx.packageManager
+        val main = Intent(Intent.ACTION_MAIN)
+        main.addCategory(Intent.CATEGORY_LAUNCHER)
+        val out = ArrayList<AppInfo>()
+        val seen = HashSet<String>()
+        for (ri in pm.queryIntentActivities(main, 0)) {
+            val pkg = ri.activityInfo.packageName
+            if (!seen.add(pkg)) continue
+            out.add(AppInfo(ri.loadLabel(pm).toString(), pkg))
+        }
+        appCache = out
+        appCacheAt = now
+        return out
+    }
+
+    /** Названия всех установленных приложений (для подсказки ИИ). */
+    fun appLabels(ctx: Context): String {
+        return try {
+            apps(ctx).map { it.label }.distinct().sorted().take(220).joinToString(", ")
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
     private fun openApp(ctx: Context, name: String): Res {
         val n = name.lowercase(RU).replace('ё', 'е').trim()
         if (n == "камера" || n == "камеру") {
@@ -405,68 +442,61 @@ object Exec {
             return Res(true, "Открыл настройки")
         }
         val keys = ArrayList<String>()
-        keys.add(norm(n))
+        keys.add(n)
         val al = aliases[n]
-        if (al != null) for (k in al) keys.add(norm(k))
-        val pm = ctx.packageManager
-        val main = Intent(Intent.ACTION_MAIN)
-        main.addCategory(Intent.CATEGORY_LAUNCHER)
-        val list = pm.queryIntentActivities(main, 0)
-        var bestPkg: String? = null
-        var bestLabel = ""
+        if (al != null) keys.addAll(al)
+        val list = apps(ctx)
+        var best: AppInfo? = null
         var bestScore = 0
-        for (ri in list) {
-            val label = ri.loadLabel(pm).toString()
-            val ln = norm(label)
-            val pkg = ri.activityInfo.packageName
+        for (app in list) {
             var score = 0
             for (k in keys) {
-                if (k.isEmpty()) continue
-                if (ln == k) score = maxOf(score, 100)
-                else if (ln.startsWith(k)) score = maxOf(score, 80)
-                else if (ln.contains(k)) score = maxOf(score, 60)
-                else if (ln.length >= 3 && k.contains(ln)) score = maxOf(score, 50)
-                else if (k.length >= 4 && pkg.lowercase(Locale.US).contains(k)) score = maxOf(score, 40)
+                score = maxOf(score, Fuzzy.score(k, app.label))
+                if (k.length >= 4 && app.pkg.lowercase(Locale.US).contains(norm(k))) score = maxOf(score, 45)
             }
             if (score > bestScore) {
                 bestScore = score
-                bestPkg = pkg
-                bestLabel = label
+                best = app
             }
         }
-        if (bestPkg == null) return Res(false, "Не нашёл приложение «$name»")
-        val li = pm.getLaunchIntentForPackage(bestPkg) ?: return Res(false, "Не могу запустить «$bestLabel»")
+        val b = best
+        if (b == null || bestScore < 50) return Res(false, "Не нашёл приложение «$name»")
+        val li = ctx.packageManager.getLaunchIntentForPackage(b.pkg) ?: return Res(false, "Не могу запустить «" + b.label + "»")
         start(ctx, li)
-        return Res(true, "Открыл $bestLabel")
+        return Res(true, "Открыл " + b.label)
     }
 
-    private fun findNumber(ctx: Context, who: String): String? {
+    /** Ищет контакт по имени (с падежами и русской/латинской записью). Возвращает (имя, номер). */
+    private fun findContact(ctx: Context, who: String): Pair<String, String>? {
         val w = who.trim()
-        if (Regex("^[+\\d][\\d\\s\\-()]{3,}$").matches(w)) return w.replace(Regex("[^+\\d]"), "")
+        if (Regex("^[+\\d][\\d\\s\\-()]{3,}$").matches(w)) return Pair(w, w.replace(Regex("[^+\\d]"), ""))
         if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
-        val stem = when {
-            w.length >= 5 -> w.dropLast(2)
-            w.length >= 4 -> w.dropLast(1)
-            else -> w
-        }
-        val lower = stem.lowercase(RU)
-        val cap = lower.replaceFirstChar { it.uppercase(RU) }
         val c = ctx.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
-            "(" + ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ? OR " +
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?)",
-            arrayOf("%$lower%", "%$cap%"),
-            null
-        )
-        if (c != null) {
-            try {
-                if (c.moveToFirst()) return c.getString(0)
-            } finally {
-                c.close()
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            ),
+            null, null, null
+        ) ?: return null
+        var bestName = ""
+        var bestNum = ""
+        var bestScore = 0
+        try {
+            while (c.moveToNext()) {
+                val nm = c.getString(0) ?: continue
+                val num = c.getString(1) ?: continue
+                val sc = Fuzzy.scoreStem(w, nm)
+                if (sc > bestScore) {
+                    bestScore = sc
+                    bestName = nm
+                    bestNum = num
+                }
             }
+        } finally {
+            c.close()
         }
-        return null
+        return if (bestScore >= 50) Pair(bestName, bestNum) else null
     }
 
     fun helpText(): String {
