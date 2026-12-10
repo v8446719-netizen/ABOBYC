@@ -50,7 +50,8 @@ object C {
     val themeNames = arrayOf(
         "TikTok: бирюзовый + малиновый",
         "Аврора: мятный + фиолетовый",
-        "Закат: жёлтый + розовый"
+        "Закат: жёлтый + розовый",
+        "Чёрно-белая"
     )
 
     fun applyTheme(i: Int) {
@@ -62,6 +63,10 @@ object C {
             2 -> {
                 ACC1 = Color.parseColor("#FFC93C")
                 ACC2 = Color.parseColor("#FF3D81")
+            }
+            3 -> {
+                ACC1 = Color.parseColor("#8A8A8A")
+                ACC2 = Color.parseColor("#3D3D3D")
             }
             else -> {
                 ACC1 = Color.parseColor("#25F4EE")

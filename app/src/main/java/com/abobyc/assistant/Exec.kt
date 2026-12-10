@@ -306,12 +306,25 @@ object Exec {
             }
 
             "SMS" -> {
-                val c = findContact(ctx, a.arg)
+                // Имя контакта может состоять из нескольких слов: ищем самое длинное точное совпадение
+                val words = (a.arg + " " + a.arg2).trim().split(Regex("\\s+"))
+                var body = a.arg2
+                var c: Pair<String, String>? = null
+                for (k in minOf(7, words.size) downTo 2) {
+                    val name = words.take(k).joinToString("")
+                    val found = findContact(ctx, words.take(k).joinToString(" "))
+                    if (found != null && found.first.replace(" ", "").equals(name, true)) {
+                        c = found
+                        body = words.drop(k).joinToString(" ")
+                        break
+                    }
+                }
+                if (c == null) c = findContact(ctx, a.arg)
                 if (c == null) {
                     return Res(false, "Не нашёл контакт «" + a.arg + "» (проверьте доступ к контактам)")
                 }
                 val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(c.second)))
-                i.putExtra("sms_body", a.arg2)
+                i.putExtra("sms_body", body)
                 start(ctx, i)
                 return Res(true, "Сообщение для «" + c.first + "» готово: нажмите «Отправить»")
             }

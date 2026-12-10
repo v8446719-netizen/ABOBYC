@@ -23,6 +23,7 @@ object Brain {
     }
 
     fun handle(ctx: Context, prefs: Prefs, text: String, done: (String) -> Unit) {
+        if (ScreenHelp.handle(prefs, text, done)) return
         val acts = ArrayList<Act>()
         for (a in Parser.parse(text)) acts.add(resolve(a))
         val anyUnknown = acts.any { it.kind == "UNKNOWN" }

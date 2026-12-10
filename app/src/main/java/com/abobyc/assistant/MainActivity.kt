@@ -963,8 +963,8 @@ class MainActivity : Activity(), Voice.Callback {
                 openPage("Настройки") { settingsPage() }
             }
         })
-        col.addView(menuRow("Шумоподавление", "Игнорировать чужие голоса и фоновый шум: " + noiseNames[prefs.noise.coerceIn(0, 2)]) { noiseDialog() })
-        col.addView(menuRow("Тема оформления", C.themeNames[prefs.theme.coerceIn(0, 2)]) { themeDialog() })
+        col.addView(menuRow("Шумоподавление", "Игнорировать чужие голоса и фоновый шум: " + noiseNames[prefs.noise.coerceIn(0, 3)]) { noiseDialog() })
+        col.addView(menuRow("Тема оформления", C.themeNames[prefs.theme.coerceIn(0, 3)]) { themeDialog() })
         col.addView(switchRow("Озвучивать ответы", "Читать результат вслух", prefs.speak) { v ->
             prefs.speak = v
         })
@@ -985,7 +985,7 @@ class MainActivity : Activity(), Voice.Callback {
         )
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Шумоподавление")
-            .setSingleChoiceItems(names, prefs.noise.coerceIn(0, 2)) { d, which ->
+            .setSingleChoiceItems(names, prefs.noise.coerceIn(0, 3)) { d, which ->
                 prefs.noise = which
                 d.dismiss()
                 openPage("Настройки") { settingsPage() }
@@ -996,7 +996,7 @@ class MainActivity : Activity(), Voice.Callback {
     private fun themeDialog() {
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Тема оформления")
-            .setSingleChoiceItems(C.themeNames, prefs.theme.coerceIn(0, 2)) { d, which ->
+            .setSingleChoiceItems(C.themeNames, prefs.theme.coerceIn(0, 3)) { d, which ->
                 prefs.theme = which
                 d.dismiss()
                 if (IslandService.running) restartIsland()
