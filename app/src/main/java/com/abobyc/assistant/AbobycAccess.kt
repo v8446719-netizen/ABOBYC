@@ -22,7 +22,9 @@ class AbobycAccess : AccessibilityService() {
         inst = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        IslandDim.onApp(event?.packageName?.toString() ?: return)
+    }
 
     override fun onInterrupt() {}
 

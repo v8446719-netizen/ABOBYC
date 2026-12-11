@@ -188,6 +188,7 @@ class IslandService : Service(), Voice.Callback {
 
         p.setOnTouchListener { _, e -> onTouch(e) }
         m.addView(p, params)
+        IslandDim.view = java.lang.ref.WeakReference(p)
         p.alpha = 0f
         p.scaleX = 0.3f
         p.animate().alpha(1f).scaleX(1f).setDuration(450)
@@ -274,7 +275,7 @@ class IslandService : Service(), Voice.Callback {
                 h.postDelayed(longRun, 700L)
                 p.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start()
             }
-            MotionEvent.ACTION_MOVE -> {
+            MotionEvent.ACTION_MOVE -> if (!Prefs(this).islandLock) {
                 if (!scaling && e.pointerCount == 1) {
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
@@ -313,13 +314,32 @@ class IslandService : Service(), Voice.Callback {
     }
 
     private fun onTap() {
-        if (listening) {
+        hw.removeCallbacksAndMessages(null)
+        guard.removeCallbacksAndMessages(null)
+        if (listening && (cmdMode || !wakeLoop)) {
+            // Остановка: сразу убираем «Слушаю»
             voice?.stop()
+            reset()
         } else {
-            hw.removeCallbacksAndMessages(null)
+            voice?.release()
+            listening = false
             cmdMode = true
+            setLabel("ABOBYC · Слушаю…")
             voice?.start()
+            guard.postDelayed({ reset() }, 15000L)
         }
+    }
+
+    private val guard = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Вернуть островок в обычное состояние, если что-то зависло. */
+    private fun reset() {
+        voice?.release()
+        onState(false)
+        listening = false
+        cmdMode = false
+        setLabel(idleText())
+        restartWake(500L)
     }
 
     private fun setLabel(s: String) {
@@ -375,7 +395,9 @@ class IslandService : Service(), Voice.Callback {
         val pr = prefs ?: return
         cmdMode = false
         setLabel("ABOBYC · Выполняю…")
+        guard.removeCallbacksAndMessages(null)
         Brain.handle(this, pr, text) { reply ->
+            guard.removeCallbacksAndMessages(null)
             setLabel(reply.take(400))
             bounce()
             if (pr.speak) Speaker.say(reply)
@@ -415,6 +437,7 @@ class IslandService : Service(), Voice.Callback {
     }
 
     override fun onResult(t: String) {
+        guard.removeCallbacksAndMessages(null)
         if (wakeLoop && !cmdMode) {
             val m = wakeRe.find(t.lowercase())
             if (m == null) {
@@ -441,6 +464,7 @@ class IslandService : Service(), Voice.Callback {
     }
 
     override fun onError(msg: String) {
+        guard.removeCallbacksAndMessages(null)
         if (wakeLoop && !cmdMode) {
             restartWake(if (msg.startsWith("Не расслышал")) 300L else 1500L)
             return
@@ -466,5 +490,19 @@ class IslandService : Service(), Voice.Callback {
         }
         pill = null
         super.onDestroy()
+    }
+}
+
+/** Делает островок почти незаметным в видеоприложениях. */
+object IslandDim {
+    var view: java.lang.ref.WeakReference<android.view.View>? = null
+    private val video = listOf("youtube", "musically", "ugc.trill", "rutube", "vkvideo", "kinopoisk")
+
+    fun onApp(pkg: String) {
+        if (pkg.contains("systemui") || pkg.contains("inputmethod") || pkg.startsWith("com.abobyc")) return
+        val v = view?.get() ?: return
+        val hide = video.any { pkg.contains(it) }
+        v.animate().alpha(if (hide) 0.15f else 1f).scaleX(if (hide) 0.4f else 1f)
+            .scaleY(if (hide) 0.4f else 1f).setDuration(250).start()
     }
 }

@@ -59,6 +59,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
                 cb.onState(false)
                 val m = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не расслышал, повторите"
+                    11 -> "Служба речи отключилась, нажмите ещё раз"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон"
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Нет сети для распознавания речи"
                     else -> "Ошибка распознавания ($error)"

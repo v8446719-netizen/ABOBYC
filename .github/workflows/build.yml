@@ -28,6 +28,15 @@ jobs:
         with:
           gradle-version: 8.7
 
+      - name: Download neural voice
+        run: |
+          B=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          mkdir -p app/libs app/src/main/assets
+          curl -fL -o app/libs/sherpa-onnx.aar $B/v1.12.10/sherpa-onnx-1.12.10.aar
+          for m in irina dmitri; do
+            curl -fL $B/tts-models/vits-piper-ru_RU-$m-medium.tar.bz2 | tar xj -C app/src/main/assets
+            mv app/src/main/assets/vits-piper-ru_RU-$m-medium app/src/main/assets/voice-$m
+          done
       - name: Build release APK
         run: gradle assembleRelease
 

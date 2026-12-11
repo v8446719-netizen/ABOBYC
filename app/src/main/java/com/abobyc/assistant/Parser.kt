@@ -81,7 +81,8 @@ object Parser {
 
     /** Возвращает (часы, минуты) или null. */
     fun parseTime(l0: String): Pair<Int, Int>? {
-        val s = wordsToDigits(l0)
+        // «на 700» -> «на 7:00», «в 1930» -> «в 19:30»
+        val s = wordsToDigits(l0).replace(Regex("(на|в|к)\\s+(\\d{1,2})(\\d{2})(?!\\d)"), "$1 $2:$3")
         var h: Int
         var mi: Int
         val m1 = Regex("(\\d{1,2})[:.](\\d{2})").find(s)
@@ -120,6 +121,11 @@ object Parser {
             }
         }
         if (Regex("(на|через) час").containsMatchIn(l)) return 3600
+        // «таймер на 5» без единиц — это минуты
+        if (l.contains("таймер")) {
+            val bare = Regex("(\\d{1,3})(?![\\d:])").find(l)
+            if (bare != null && !l.contains("полтор")) return bare.groupValues[1].toInt() * 60
+        }
         if (Regex("(на|через) минуту").containsMatchIn(l)) return 60
         return null
     }

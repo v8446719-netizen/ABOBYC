@@ -82,6 +82,10 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("noise", 1)
         set(v) { sp.edit().putInt("noise", v).apply() }
 
+    var islandLock: Boolean
+        get() = sp.getBoolean("island_lock", true)
+        set(v) { sp.edit().putBoolean("island_lock", v).apply() }
+
     var voice: Int
         get() = sp.getInt("voice", 0)
         set(v) { sp.edit().putInt("voice", v).apply() }

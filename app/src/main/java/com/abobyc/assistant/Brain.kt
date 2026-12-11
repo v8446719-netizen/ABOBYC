@@ -22,12 +22,16 @@ object Brain {
         return Act("SAY", "Что именно? Например: «выключи фонарик»")
     }
 
-    fun handle(ctx: Context, prefs: Prefs, text: String, done: (String) -> Unit) {
+    fun handle(ctx: Context, prefs: Prefs, raw: String, done: (String) -> Unit) {
+        val text = Extras.reorder(raw)
+        if (Extras.handle(ctx, text, done)) return
         if (ScreenHelp.handle(prefs, text, done)) return
+        if (Briefing.handle(ctx, text, done)) return
         // Вопросы и длинные фразы понимает ИИ; диктовка остаётся как есть
         val t = text.trim()
         val dictation = Regex("^(?:напиши|отправь|скинь|введи|напечатай|впиши|напомни)", RegexOption.IGNORE_CASE).containsMatchIn(t)
-        if (prefs.ai && !dictation && (t.endsWith("?") || t.split(Regex("\\s+")).size > 7)) {
+        val command = Regex("^(?:открой|включи|выключи|поставь|установи|нажми|прокрути|найди|позвони)", RegexOption.IGNORE_CASE).containsMatchIn(t)
+        if (prefs.ai && !command && !dictation && (t.endsWith("?") || t.split(Regex("\\s+")).size > 12)) {
             viaAi(ctx, prefs, text, done)
             return
         }
@@ -101,16 +105,28 @@ object Speaker {
     private var tts: TextToSpeech? = null
     private var ready = false
 
-    val names = arrayOf("Обычный", "Высокий", "Низкий", "Быстрый", "Робот", "Девчачий", "Аниме", "Мультяшка", "Бас", "Сонный")
-    private val pitch = floatArrayOf(1f, 1.5f, 0.65f, 1.05f, 0.4f, 1.7f, 2.0f, 2.4f, 0.45f, 0.8f)
-    private val rate = floatArrayOf(1f, 1.05f, 0.95f, 1.45f, 0.9f, 1.05f, 1.2f, 1.3f, 0.85f, 0.65f)
+    private val base = Neural.names + "Голос телефона"
     private var style = 0
 
+    private fun system(): List<android.speech.tts.Voice> = try {
+        tts?.voices.orEmpty()
+            .filter { it.locale.language == "ru" && !it.features.contains("notInstalled") }
+            .sortedWith(compareByDescending<android.speech.tts.Voice> { it.quality }.thenBy { it.name })
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    val names: Array<String>
+        get() = (base + system().mapIndexed { i, v ->
+            "Голос " + (i + 1) + if (v.isNetworkConnectionRequired) " (нужен интернет)" else ""
+        }).toTypedArray()
+
     fun setStyle(i: Int) {
-        style = i.coerceIn(0, names.size - 1)
+        style = i.coerceAtLeast(0)
     }
 
     fun init(ctx: Context) {
+        Neural.app = ctx.applicationContext
         setStyle(Prefs(ctx).voice)
         if (tts != null) return
         tts = TextToSpeech(ctx.applicationContext) { st ->
@@ -125,8 +141,15 @@ object Speaker {
         if (!ready) return
         val t = text.replace("✓", "").replace("✗", "").replace("⚠", "").replace("**", "").replace("\n", ". ").trim()
         if (t.isEmpty()) return
-        tts?.setPitch(pitch[style])
-        tts?.setSpeechRate(rate[style])
+        if (style < Neural.names.size) {
+            Neural.speak(t, style)
+            return
+        }
+        val chosen = system().getOrNull(style - base.size)
+        val normal = chosen ?: tts?.defaultVoice
+        if (normal != null) tts?.setVoice(normal)
+        tts?.setPitch(1f)
+        tts?.setSpeechRate(1f)
         tts?.speak(t.take(300), TextToSpeech.QUEUE_FLUSH, null, "abobyc")
     }
 }

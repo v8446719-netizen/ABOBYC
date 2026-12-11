@@ -8,11 +8,12 @@ android {
     compileSdk = 34
 
     defaultConfig {
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         applicationId = "com.abobyc.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.9"
+        versionCode = 26
+        versionName = "2.4"
     }
 
     signingConfigs {
@@ -44,4 +45,8 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    implementation(files("libs/sherpa-onnx.aar"))
 }

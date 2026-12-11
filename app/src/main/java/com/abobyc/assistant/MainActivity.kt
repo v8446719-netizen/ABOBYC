@@ -504,6 +504,15 @@ class MainActivity : Activity(), Voice.Callback {
         val box = chatBox ?: return
         hero?.visibility = View.GONE
         val user = role == "u"
+        // Новое сообщение плавно выпрыгивает
+        box.post {
+            val v = box.getChildAt(box.childCount - 1) ?: return@post
+            v.alpha = 0f
+            v.translationX = if (user) 120f else -120f
+            v.scaleY = 0.8f
+            v.animate().alpha(1f).translationX(0f).scaleY(1f).setDuration(350)
+                .setInterpolator(android.view.animation.OvershootInterpolator()).start()
+        }
         val b = tv("", 15f, C.TEXT)
         b.text = if (user) text else rich(text)
         b.setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -982,6 +991,10 @@ class MainActivity : Activity(), Voice.Callback {
                     openPage("Настройки") { settingsPage() }
                 }
                 .show()
+        })
+        col.addView(menuRow("Островок", if (prefs.islandLock) "Закреплён" else "Можно двигать") {
+            prefs.islandLock = !prefs.islandLock
+            openPage("Настройки") { settingsPage() }
         })
         col.addView(menuRow("Слова вызова", prefs.wakeWords) {
             textDialog("Через запятую: добавьте, измените или удалите", prefs.wakeWords) { v ->

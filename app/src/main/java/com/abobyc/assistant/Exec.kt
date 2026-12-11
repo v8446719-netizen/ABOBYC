@@ -451,8 +451,22 @@ object Exec {
         }
     }
 
+    /** Открывает системное окно удаления: подтверждает сам пользователь. */
+    fun uninstall(ctx: Context, name: String): String {
+        val n = name.lowercase(RU).replace('ё', 'е').trim()
+        val keys = listOf(n) + (aliases[n] ?: aliases[n.replace(" ", "")] ?: emptyList())
+        val found = apps(ctx).map { a -> a to keys.maxOf { Fuzzy.score(it, a.label) } }.maxByOrNull { it.second }
+        if (found == null || found.second < 60) return "✗ Не нашёл приложение «$name»"
+        val i = Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:" + found.first.pkg))
+        start(ctx, i)
+        return "🗑 Удаление «" + found.first.label + "»: подтвердите в окне"
+    }
+
     private fun openApp(ctx: Context, name: String): Res {
         val n = name.lowercase(RU).replace('ё', 'е').trim()
+            .replace(Regex("^яндекс[ .]*музык\\S*$"), "я.музыка")
+            .replace(Regex("^а[ юй]*[ -]?грам\\S*$"), "ayugram")
+            .replace(Regex("^(?:хаб|хап|хапп|хэпп|хепп)$"), "happ")
         if (n == "камера" || n == "камеру") {
             start(ctx, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
             return Res(true, "Открыл камеру")
