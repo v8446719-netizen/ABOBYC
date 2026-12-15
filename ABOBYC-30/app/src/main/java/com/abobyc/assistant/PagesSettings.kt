@@ -1,0 +1,334 @@
+package com.abobyc.assistant
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.Locale
+
+// ---------- Настройки: главная ----------
+
+fun Pages.settingsPage(): View {
+    val col = vbox()
+    col.addView(group(
+        menuRow("palette", "Оформление", "Темы, фон · сейчас: " + C.themes[prefs.theme.coerceIn(0, C.themes.size - 1)].name) { a.push("Оформление") { themePage() } },
+        menuRow("mic", "Распознавание речи", "Шумоподавление, время ожидания, слово вызова") { a.push("Распознавание речи") { recognitionPage() } },
+        menuRow("volume", "Голос и озвучка", "Голоса, скорость, проверка") { a.push("Голос и озвучка") { voicePage() } },
+        menuRow("sparkle", "ИИ", Ai.byId(prefs.aiProv).name + (if (prefs.ai) "" else " · выключен")) { a.push("ИИ") { aiPage() } }
+    ))
+    col.addView(group(
+        menuRow("globe", "Город для погоды", if (prefs.city.isEmpty()) "Не задан" else prefs.city) {
+            inputDialog("Город для погоды", "Например: Самара", prefs.city) {
+                prefs.city = it
+                a.refreshTop()
+            }
+        },
+        menuRow("download", "Обновление приложения", "Проверить новую версию") { checkUpdate(true) }
+    ))
+    return col
+}
+
+// ---------- Оформление ----------
+
+fun Pages.themePage(): View {
+    val col = vbox()
+    col.addView(sectionLabel("Цветовая тема"))
+    val rows = ArrayList<View>()
+    for ((i, t) in C.themes.withIndex()) {
+        val sw = FrameLayout(this)
+        sw.background = grad(t.a1, t.a2, dp(16))
+        val r = row(null, t.name, if (i == prefs.theme) "Выбрана" else null, null) {
+            prefs.theme = i
+            a.recreateTheme()
+        }
+        val inner = r as LinearLayout
+        val swl = LinearLayout.LayoutParams(dp(46), dp(46))
+        swl.rightMargin = dp(14)
+        inner.addView(sw, 0, swl)
+        rows.add(r)
+    }
+    col.addView(group(rows))
+    col.addView(sectionLabel("Фон"))
+    col.addView(chipsRow("Фон приложения", listOf("Чистый чёрный", "Сияние"), prefs.bgStyle) {
+        prefs.bgStyle = it
+        a.recreateTheme()
+    })
+    col.addView(hintText("Тема меняет цвет акцентов, кнопок и островка. Оформление самого островка — Вызов → Оформление островка."))
+    return col
+}
+
+// ---------- Островок ----------
+
+fun Pages.islandStylePage(): View {
+    val col = vbox()
+    fun apply() {
+        IslandService.inst?.reloadLayout()
+    }
+    col.addView(chipsRow("Стиль", listOf("Чёрный", "Стекло", "Акцент", "Контур"), prefs.islandStyle) {
+        prefs.islandStyle = it
+        apply()
+    })
+    col.addView(chipsRow("Индикатор", listOf("Столбики", "Точки", "Кольцо"), prefs.islandIndicator) {
+        prefs.islandIndicator = it
+        apply()
+    })
+    col.addView(card(vbox().also {
+        it.addView(sliderRow("Размер", 60, 180, (prefs.islandScale * 100).toInt(), { v -> "$v%" }) { v ->
+            prefs.islandScale = v / 100f
+            apply()
+        })
+        it.addView(sliderRow("Скругление", 0, 100, prefs.islandRadius, { v -> "$v%" }) { v ->
+            prefs.islandRadius = v
+            apply()
+        })
+        it.addView(sliderRow("Прозрачность", 30, 100, prefs.islandAlpha, { v -> "$v%" }) { v ->
+            prefs.islandAlpha = v
+            apply()
+        })
+    }))
+    col.addView(group(
+        toggleRow("sparkle", "Тень и свечение", null, prefs.islandGlow) {
+            prefs.islandGlow = it
+            apply()
+        },
+        toggleRow("island", "Компактный вид", "В покое только значок, без текста", prefs.islandCompact) {
+            prefs.islandCompact = it
+            apply()
+        },
+        toggleRow("lock", "Закрепить на месте", "Выключает перетаскивание", prefs.islandLock) { prefs.islandLock = it },
+        menuRow("refresh", "Вернуть на место по умолчанию", null) {
+            val s = IslandService.inst
+            if (s != null) s.resetPosition() else {
+                prefs.islandX = 0
+                prefs.islandY = -1
+            }
+            a.toast("Готово")
+        }
+    ))
+    col.addView(hintText("Перетащите островок пальцем, чтобы переместить. Долгое нажатие — открыть приложение."))
+    if (!IslandService.running) col.addView(hintText("Включите островок на вкладке «Вызов», чтобы видеть изменения сразу."))
+    return col
+}
+
+fun Pages.islandAppsPage(): View {
+    val col = vbox()
+    col.addView(hintText(
+        "Для каждого приложения: «Авто» — по общим правилам, «Показывать» — островок всегда виден, «Скрывать» — никогда. " +
+            "Работает, пока включена служба доступности."
+    ))
+    if (AbobycAccess.inst == null) {
+        col.addView(group(menuRow("cursor", "Включить службу доступности", "Без неё приложение не определяется") {
+            a.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }))
+    }
+    val pm = packageManager
+    val main = Intent(Intent.ACTION_MAIN)
+    main.addCategory(Intent.CATEGORY_LAUNCHER)
+    val seen = HashSet<String>()
+    val apps = ArrayList<Pair<String, String>>()
+    for (ri in pm.queryIntentActivities(main, 0)) {
+        val p = ri.activityInfo.packageName
+        if (p == packageName || !seen.add(p)) continue
+        apps.add(Pair(ri.loadLabel(pm).toString(), p))
+    }
+    apps.sortBy { it.first.lowercase() }
+    val rules = prefs.appRules()
+    val names = listOf("Авто", "Показывать", "Скрывать")
+    val rows = ArrayList<View>()
+    for (ap in apps) {
+        val rule = rules[ap.second] ?: 0
+        val r = valueRow(null, ap.first, names[rule.coerceIn(0, 2)]) {
+            choiceDialog(ap.first, names, rule.coerceIn(0, 2)) { i ->
+                prefs.setAppRule(ap.second, i)
+                IslandService.inst?.evaluate()
+                a.refreshTop()
+            }
+        }
+        rows.add(r)
+    }
+    col.addView(group(rows))
+    return col
+}
+
+// ---------- Распознавание ----------
+
+fun Pages.recognitionPage(): View {
+    val col = vbox()
+    col.addView(hintText(
+        "«Умный слух»: фоновые слова, шум и далёкие голоса не завершают запись — она тихо продолжается. " +
+            "Чем выше уровень, тем строже фильтр: нужен чёткий и достаточно громкий голос."
+    ))
+    col.addView(chipsRow("Шумоподавление", listOf("Выкл", "Лёгкое", "Среднее", "Сильное", "Максимум"), prefs.noise.coerceIn(0, 4)) {
+        prefs.noise = it
+    })
+    col.addView(card(vbox().also {
+        it.addView(sliderRow("Ждать команду", 5, 30, prefs.listenSeconds, { v -> "$v с" }) { v -> prefs.listenSeconds = v })
+        it.addView(sliderRow("Пауза до конца фразы", 7, 30, prefs.endSilenceMs / 100, { v -> String.format(Locale.US, "%.1f с", v / 10f) }) { v ->
+            prefs.endSilenceMs = v * 100
+        })
+    }))
+    col.addView(group(
+        toggleRow("shield", "Распознавать на устройстве", "Без отправки звука в интернет, если язык скачан (Android 12+)", prefs.onDevice) { prefs.onDevice = it },
+        toggleRow("volume", "Заглушать системный писк", "Убирает звук начала и конца записи", prefs.muteBeeps) { prefs.muteBeeps = it },
+        toggleRow("wave", "Продолжать голосовой ввод", "После ответа слушает следующую команду", prefs.continueVoice) { prefs.continueVoice = it }
+    ))
+    col.addView(sectionLabel("Слово вызова"))
+    col.addView(group(
+        toggleRow("mic", "Обращение по имени", "Скажите «абобус, …» — работает вместе с островком", prefs.wake) {
+            prefs.wake = it
+            Dialogue.setWake(it && IslandService.running)
+        },
+        menuRow("pencil", "Слова вызова", prefs.wakeWords) {
+            inputDialog("Слова вызова", "через запятую", prefs.wakeWords) { t ->
+                if (t.isNotEmpty()) prefs.wakeWords = t
+                a.refreshTop()
+            }
+        }
+    ))
+    col.addView(hintText(
+        "Честно о пределах: распознавание делает системный сервис Google. Приложение не может переписать его звуковой тракт, " +
+            "поэтому шум отсекается фильтром по громкости и уверенности, а не «как в Discord». " +
+            "Чем ближе микрофон и чем меньше речи вокруг, тем точнее."
+    ))
+    return col
+}
+
+// ---------- Голос ----------
+
+fun Pages.voicePage(): View {
+    val col = vbox()
+    col.addView(group(
+        toggleRow("volume", "Озвучивать ответы", null, prefs.speak) { prefs.speak = it },
+        toggleRow("message", "Озвучивать и текстовые ответы", "Иначе голос только на голосовые вопросы", prefs.speakAlways) { prefs.speakAlways = it }
+    ))
+    col.addView(sectionLabel("Голос"))
+    val list = Speaker.voices(this)
+    val rows = ArrayList<View>()
+    for (v in list) {
+        val on = prefs.voiceKey == v.key
+        val rv = RadioView(this, on)
+        val r = row(null, v.name, v.desc, rv) {
+            prefs.voiceKey = v.key
+            Speaker.say("Привет! Так звучит этот голос.")
+            a.refreshTop()
+        }
+        rows.add(r)
+    }
+    col.addView(group(rows))
+    col.addView(card(vbox().also {
+        it.addView(sliderRow("Скорость речи", 60, 160, (prefs.voiceSpeed * 100).toInt(), { v -> "$v%" }) { v -> prefs.voiceSpeed = v / 100f })
+        it.addView(sliderRow("Высота (голоса телефона)", 70, 140, (prefs.voicePitch * 100).toInt(), { v -> "$v%" }) { v -> prefs.voicePitch = v / 100f })
+    }))
+    col.addView(group(menuRow("play", "Проверить голос", null) {
+        Speaker.say("Сегодня хороший день. Температура плюс двадцать градусов, заряд батареи восемьдесят процентов.")
+    }))
+    col.addView(hintText(
+        "Нейроголоса работают без интернета и встроены в приложение. Если в списке нет «Дениса» или «Руслана», эти голоса не вошли в сборку — тогда доступны остальные."
+    ))
+    return col
+}
+
+// ---------- ИИ ----------
+
+fun Pages.aiPage(): View {
+    val col = vbox()
+    col.addView(group(
+        toggleRow("sparkle", "Умный режим (ИИ)", "Понимает вопросы и сложные команды", prefs.ai) { prefs.ai = it },
+        toggleRow("refresh", "Резервные сервисы", "Если один не отвечает — спросить другой", prefs.autoFallback) { prefs.autoFallback = it }
+    ))
+    col.addView(sectionLabel("Сервис"))
+    val p = Ai.byId(prefs.aiProv)
+    col.addView(group(
+        valueRow("globe", "Сервис ИИ", p.name) {
+            val ids = Ai.providers.map { it.name }
+            choiceDialog("Сервис ИИ", ids, Ai.providers.indexOfFirst { it.id == p.id }) { i ->
+                prefs.aiProv = Ai.providers[i].id
+                a.refreshTop()
+            }
+        },
+        valueRow("key", "Ключ", if (prefs.keyFor(p.id).isNotBlank()) "Задан" else if (p.needsKey) "Нужен" else "Не нужен") { keyDialog(p) }
+    ))
+    col.addView(hintText(p.note))
+    if (p.id == "custom") {
+        col.addView(group(
+            valueRow("globe", "Адрес сервера", if (prefs.aiUrl.isEmpty()) "Не задан" else prefs.aiUrl.take(24)) {
+                inputDialog("Адрес сервера", "https://…/v1/chat/completions", prefs.aiUrl) {
+                    prefs.aiUrl = it
+                    a.refreshTop()
+                }
+            }
+        ))
+    }
+    col.addView(group(
+        valueRow("brain", "Модель", if (prefs.aiModel.isEmpty()) "По умолчанию" else prefs.aiModel.take(22)) {
+            inputDialog("Модель", "пусто — по умолчанию", prefs.aiModel) {
+                prefs.aiModel = it
+                a.refreshTop()
+            }
+        }
+    ))
+
+    col.addView(sectionLabel("Локальный ИИ на телефоне"))
+    col.addView(group(
+        toggleRow("bolt", "Использовать локальный сервер", "Если запущен — отвечает первым, без интернета", prefs.useLocal) {
+            prefs.useLocal = it
+            Ai.resetLocalCache()
+        },
+        valueRow("globe", "Адрес", prefs.localUrl.ifEmpty { "127.0.0.1:8080" }.take(26)) {
+            inputDialog("Адрес локального сервера", "http://127.0.0.1:8080/v1/chat/completions", prefs.localUrl) {
+                prefs.localUrl = it
+                Ai.resetLocalCache()
+                a.refreshTop()
+            }
+        },
+        valueRow("brain", "Модель на сервере", prefs.localModel.ifEmpty { "local" }) {
+            inputDialog("Название модели", "local", prefs.localModel) {
+                prefs.localModel = it
+                a.refreshTop()
+            }
+        },
+        menuRow("refresh", "Проверить, запущен ли", null) {
+            Ai.resetLocalCache()
+            Thread {
+                val ok = Ai.localAlive(prefs)
+                a.runOnUiThread { a.toast(if (ok) "Локальный сервер отвечает" else "Сервер не найден. Запустите его в Termux (скрипт local-ai.sh)") }
+            }.start()
+        }
+    ))
+    col.addView(hintText(
+        "Запускается в Termux скриптом local-ai.sh из архива (llama.cpp + небольшая модель Qwen). " +
+            "Нужно ~2 ГБ места и 4+ ГБ ОЗУ. Ответы на телефоне медленнее серверных, зато без очередей и интернета."
+    ))
+    col.addView(group(
+        menuRow("play", "Проверить ответ ИИ", "Покажет время ответа") { aiTest() }
+    ))
+    return col
+}
+
+fun Pages.keyDialog(p: Provider) {
+    sheet("Ключ: " + p.name) { box, dismiss ->
+        val et = field("Вставьте ключ", prefs.keyFor(p.id))
+        box.addView(et, LinearLayout.LayoutParams(MATCH, WRAP))
+        if (p.keyUrl.isNotEmpty()) {
+            val l = tv("Получить ключ: " + p.keyUrl, 13f, C.ACC1)
+            l.setPadding(0, dp(10), 0, dp(4))
+            l.setOnClickListener {
+                try {
+                    a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.keyUrl)))
+                } catch (e: Exception) {
+                }
+            }
+            box.addView(l)
+        }
+        box.addView(hintText("Ключ хранится только на этом телефоне."))
+        dialogButtons(box, "Сохранить", "Отмена", dismiss, {
+            prefs.setKey(p.id, et.text.toString().trim())
+            dismiss()
+            a.refreshTop()
+        })
+    }
+}

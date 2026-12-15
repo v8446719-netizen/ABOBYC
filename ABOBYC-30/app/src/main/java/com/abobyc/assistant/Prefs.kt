@@ -1,0 +1,420 @@
+package com.abobyc.assistant
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class Msg(val role: String, val text: String, val ts: Long)
+data class Scenario(val name: String, val cmds: String)
+data class Reminder(val id: Int, val at: Long, val text: String)
+
+/** Все настройки приложения. Хранятся только на телефоне. */
+class Prefs(ctx: Context) {
+    private val sp = ctx.applicationContext.getSharedPreferences("abobyc", Context.MODE_PRIVATE)
+
+    private fun str(k: String, d: String): String = sp.getString(k, d) ?: d
+    private fun bool(k: String, d: Boolean): Boolean = sp.getBoolean(k, d)
+    private fun int(k: String, d: Int): Int = sp.getInt(k, d)
+    private fun flt(k: String, d: Float): Float = sp.getFloat(k, d)
+    private fun putS(k: String, v: String) { sp.edit().putString(k, v).apply() }
+    private fun putB(k: String, v: Boolean) { sp.edit().putBoolean(k, v).apply() }
+    private fun putI(k: String, v: Int) { sp.edit().putInt(k, v).apply() }
+    private fun putF(k: String, v: Float) { sp.edit().putFloat(k, v).apply() }
+
+    // ---------- профиль ----------
+    var name: String
+        get() = str("name", "")
+        set(v) = putS("name", v)
+
+    var onboarded: Boolean
+        get() = bool("onboarded", false)
+        set(v) = putB("onboarded", v)
+
+    var city: String
+        get() = str("city", "")
+        set(v) = putS("city", v)
+
+    var lastUpdateCheck: Long
+        get() = sp.getLong("upd_check", 0L)
+        set(v) { sp.edit().putLong("upd_check", v).apply() }
+
+    // ---------- ИИ ----------
+    var ai: Boolean
+        get() = bool("ai", true)
+        set(v) = putB("ai", v)
+
+    var aiProvider: Int
+        get() = int("aiProvider", 0)
+        set(v) = putI("aiProvider", v)
+
+    var aiKey: String
+        get() = str("aiKey", "")
+        set(v) = putS("aiKey", v)
+
+    var aiModel: String
+        get() = str("aiModel", "")
+        set(v) = putS("aiModel", v)
+
+    var aiUrl: String
+        get() = str("aiUrl", "")
+        set(v) = putS("aiUrl", v)
+
+    /** Идентификатор выбранного ИИ-сервиса (со старых версий переносится из номера). */
+    var aiProv: String
+        get() = sp.getString("aiProv", null) ?: legacyId()
+        set(v) = putS("aiProv", v)
+
+    private fun legacyId(): String = when (sp.getInt("aiProvider", 0)) {
+        1 -> "gemini"
+        2 -> "groq"
+        3 -> "custom"
+        else -> "poll"
+    }
+
+    /** Ключ для каждого сервиса хранится отдельно. */
+    fun keyFor(id: String): String {
+        val v = sp.getString("key_$id", null)
+        if (v != null) return v
+        if (id == legacyId()) return sp.getString("aiKey", "") ?: ""
+        return ""
+    }
+
+    fun setKey(id: String, v: String) {
+        sp.edit().putString("key_$id", v.trim()).apply()
+    }
+
+    /** Если выбранный сервис занят или упал, пробовать остальные, где есть ключ. */
+    var autoFallback: Boolean
+        get() = bool("autoFallback", true)
+        set(v) = putB("autoFallback", v)
+
+    /** Адрес локального ИИ-сервера на этом телефоне (Termux: llama.cpp / Ollama). */
+    var localUrl: String
+        get() = str("local_url", "http://127.0.0.1:8080/v1/chat/completions")
+        set(v) = putS("local_url", v)
+
+    var localModel: String
+        get() = str("local_model", "")
+        set(v) = putS("local_model", v)
+
+    /** Автоматически использовать локальный сервер, если он запущен. */
+    var useLocal: Boolean
+        get() = bool("use_local", true)
+        set(v) = putB("use_local", v)
+
+    /** Отправлять снимок экрана ИИ, когда вы просите «посмотри на экран». */
+    var shareScreen: Boolean
+        get() = bool("share_screen", true)
+        set(v) = putB("share_screen", v)
+
+    // ---------- слух ----------
+    /** Шумоподавление: 0 выкл, 1 лёгкое, 2 среднее, 3 сильное, 4 только близкий голос. */
+    var noise: Int
+        get() = int("noise2", 2)
+        set(v) = putI("noise2", v)
+
+    /** Запомненная громкость вашего голоса (подстраивается сама). */
+    var voicePeak: Float
+        get() = flt("voice_peak", 0f)
+        set(v) = putF("voice_peak", v)
+
+    /** Сколько секунд ждать команду, пока вы молчите или рядом шум. */
+    var listenSeconds: Int
+        get() = int("listen_sec", 10)
+        set(v) = putI("listen_sec", v)
+
+    /** Пауза в конце фразы (мс): сколько тишины считать концом. */
+    var endSilenceMs: Int
+        get() = int("end_silence", 1400)
+        set(v) = putI("end_silence", v)
+
+    /** Распознавание прямо на телефоне, если установлен языковой пакет Google. */
+    var onDevice: Boolean
+        get() = bool("on_device", false)
+        set(v) = putB("on_device", v)
+
+    var muteBeeps: Boolean
+        get() = bool("mute_beeps", true)
+        set(v) = putB("mute_beeps", v)
+
+    var continueVoice: Boolean
+        get() = bool("continue_voice", true)
+        set(v) = putB("continue_voice", v)
+
+    /** Озвучивать ответы и на текстовые вопросы (иначе только на голосовые). */
+    var speakAlways: Boolean
+        get() = bool("speak_always", false)
+        set(v) = putB("speak_always", v)
+
+    var wake: Boolean
+        get() = bool("wake", false)
+        set(v) = putB("wake", v)
+
+    var wakeWords: String
+        get() = sp.getString("wake_words", null) ?: "абобус, абобыч"
+        set(v) = putS("wake_words", v)
+
+    // ---------- голос ----------
+    var speak: Boolean
+        get() = bool("speak", true)
+        set(v) = putB("speak", v)
+
+    /** Идентификатор голоса: irina, denis, dmitri, ruslan, … или sys:<имя>. */
+    var voiceKey: String
+        get() = sp.getString("voice_key", null) ?: when (sp.getInt("voice", 0)) {
+            1 -> "dmitri"
+            else -> "irina"
+        }
+        set(v) = putS("voice_key", v)
+
+    var voiceSpeed: Float
+        get() = flt("voice_speed", 1f)
+        set(v) = putF("voice_speed", v)
+
+    var voicePitch: Float
+        get() = flt("voice_pitch", 1f)
+        set(v) = putF("voice_pitch", v)
+
+    // ---------- оформление ----------
+    var theme: Int
+        get() = int("theme2", 0)
+        set(v) = putI("theme2", v)
+
+    /** Фон: 0 чистый чёрный, 1 мягкое свечение. */
+    var bgStyle: Int
+        get() = int("bg_style", 0)
+        set(v) = putI("bg_style", v)
+
+    // ---------- островок ----------
+    /** 0 постоянный, 1 по вызову, 2 без островка. */
+    var islandMode: Int
+        get() = int("island_mode", 0)
+        set(v) = putI("island_mode", v)
+
+    var islandLock: Boolean
+        get() = bool("island_lock", true)
+        set(v) = putB("island_lock", v)
+
+    var islandScale: Float
+        get() = flt("isl_s", 1f)
+        set(v) = putF("isl_s", v)
+
+    var islandX: Int
+        get() = int("isl_x", 0)
+        set(v) = putI("isl_x", v)
+
+    var islandY: Int
+        get() = int("isl_y", -1)
+        set(v) = putI("isl_y", v)
+
+    /** 0 чёрный, 1 стекло, 2 акцент, 3 контур. */
+    var islandStyle: Int
+        get() = int("isl_style", 0)
+        set(v) = putI("isl_style", v)
+
+    /** Скругление 0..100 %. */
+    var islandRadius: Int
+        get() = int("isl_radius", 100)
+        set(v) = putI("isl_radius", v)
+
+    /** Прозрачность 30..100 %. */
+    var islandAlpha: Int
+        get() = int("isl_alpha", 100)
+        set(v) = putI("isl_alpha", v)
+
+    var islandGlow: Boolean
+        get() = bool("isl_glow", true)
+        set(v) = putB("isl_glow", v)
+
+    /** 0 столбики, 1 точки, 2 кольцо. */
+    var islandIndicator: Int
+        get() = int("isl_ind", 0)
+        set(v) = putI("isl_ind", v)
+
+    /** В покое показывать только значок, без текста. */
+    var islandCompact: Boolean
+        get() = bool("isl_compact", false)
+        set(v) = putB("isl_compact", v)
+
+    var hideLandscape: Boolean
+        get() = bool("hide_land", true)
+        set(v) = putB("hide_land", v)
+
+    var autoHideGames: Boolean
+        get() = bool("hide_games", true)
+        set(v) = putB("hide_games", v)
+
+    var autoHideVideo: Boolean
+        get() = bool("hide_video", true)
+        set(v) = putB("hide_video", v)
+
+    /** Правила по приложениям: пакет -> 1 всегда показывать, 2 всегда скрывать. */
+    fun appRules(): MutableMap<String, Int> {
+        val out = HashMap<String, Int>()
+        try {
+            val o = JSONObject(str("app_rules", "{}"))
+            val it = o.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                out[k] = o.optInt(k, 0)
+            }
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    fun setAppRule(pkg: String, rule: Int) {
+        val m = appRules()
+        if (rule == 0) m.remove(pkg) else m[pkg] = rule
+        val o = JSONObject()
+        for ((k, v) in m) o.put(k, v)
+        putS("app_rules", o.toString())
+    }
+
+    // ---------- управление телефоном ----------
+    var phoneCommands: Boolean
+        get() = bool("phone_cmds", true)
+        set(v) = putB("phone_cmds", v)
+
+    var visualControl: Boolean
+        get() = bool("visual_ctl", true)
+        set(v) = putB("visual_ctl", v)
+
+    var showOpening: Boolean
+        get() = bool("show_open", true)
+        set(v) = putB("show_open", v)
+
+    /** Спрашивать подтверждение перед отправкой сообщений. */
+    var confirmSend: Boolean
+        get() = bool("confirm_send", false)
+        set(v) = putB("confirm_send", v)
+
+    var saveHistory: Boolean
+        get() = bool("save_hist", true)
+        set(v) = putB("save_hist", v)
+
+    // ---------- память ----------
+    var memoryOn: Boolean
+        get() = bool("memory_on", true)
+        set(v) = putB("memory_on", v)
+
+    fun memory(): MutableList<String> = readList("memory")
+    fun saveMemory(l: List<String>) = writeList("memory", l)
+
+    /** Псевдонимы контактов: «подруга» -> имя в телефонной книге. */
+    fun aliases(): MutableMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        try {
+            val o = JSONObject(str("aliases", "{}"))
+            val it = o.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                out[k] = o.optString(k, "")
+            }
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    fun saveAliases(m: Map<String, String>) {
+        val o = JSONObject()
+        for ((k, v) in m) o.put(k, v)
+        putS("aliases", o.toString())
+    }
+
+    // ---------- списки ----------
+    private fun readList(key: String): MutableList<String> {
+        val out = ArrayList<String>()
+        try {
+            val a = JSONArray(str(key, "[]"))
+            for (i in 0 until a.length()) out.add(a.getString(i))
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    private fun writeList(key: String, l: List<String>) {
+        val a = JSONArray()
+        for (s in l) a.put(s)
+        putS(key, a.toString())
+    }
+
+    fun notes(): MutableList<String> = readList("notes")
+    fun saveNotes(l: List<String>) = writeList("notes", l)
+
+    fun chat(): MutableList<Msg> {
+        val out = ArrayList<Msg>()
+        try {
+            val a = JSONArray(str("chat", "[]"))
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                out.add(Msg(o.getString("r"), o.getString("t"), o.optLong("ts")))
+            }
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    fun clearOldChat() {
+        sp.edit().remove("chat").apply()
+    }
+
+    fun scenarios(): MutableList<Scenario> {
+        val out = ArrayList<Scenario>()
+        try {
+            val a = JSONArray(str("scenarios", "[]"))
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                out.add(Scenario(o.getString("n"), o.getString("c")))
+            }
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    fun saveScenarios(l: List<Scenario>) {
+        val a = JSONArray()
+        for (s in l) {
+            val o = JSONObject()
+            o.put("n", s.name)
+            o.put("c", s.cmds)
+            a.put(o)
+        }
+        putS("scenarios", a.toString())
+    }
+
+    fun reminders(): MutableList<Reminder> {
+        val out = ArrayList<Reminder>()
+        try {
+            val a = JSONArray(str("reminders", "[]"))
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                out.add(Reminder(o.getInt("i"), o.getLong("a"), o.getString("t")))
+            }
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    fun saveReminders(l: List<Reminder>) {
+        val a = JSONArray()
+        for (r in l) {
+            val o = JSONObject()
+            o.put("i", r.id)
+            o.put("a", r.at)
+            o.put("t", r.text)
+            a.put(o)
+        }
+        putS("reminders", a.toString())
+    }
+
+    fun runs(): MutableList<String> = readList("runs")
+    fun saveRuns(l: List<String>) = writeList("runs", l)
+
+    fun addRun(name: String) {
+        val l = runs()
+        l.add(0, name)
+        while (l.size > 12) l.removeAt(l.size - 1)
+        writeList("runs", l)
+    }
+}

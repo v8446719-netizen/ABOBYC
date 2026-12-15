@@ -1,0 +1,318 @@
+package com.abobyc.assistant
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * Общий диалог для экрана и островка: слушает, думает, отвечает, сохраняет чат,
+ * продолжает слушать после ответа и умеет ждать слово «абобус».
+ */
+object Dialogue {
+    enum class State { IDLE, LISTEN, THINK, SPEAK }
+
+    interface Listener {
+        fun onState(s: State) {}
+        fun onPartial(t: String) {}
+        fun onLevel(db: Float) {}
+        fun onChanged() {}
+        fun onNotice(s: String) {}
+        fun onAnswer(user: String, answer: String) {}
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val listeners = CopyOnWriteArrayList<Listener>()
+    private var app: Context? = null
+    private var voice: Voice? = null
+    private var chats: Chats? = null
+
+    @Volatile
+    var state: State = State.IDLE
+        private set
+
+    var chatId: String = ""
+        private set
+    var temporary: Boolean = false
+        private set
+    val messages: MutableList<Msg> = ArrayList()
+
+    private var voiceTurn = false
+    private var wakeOn = false
+    private var wakeRunning = false
+    private var errorStreak = 0
+
+    fun add(l: Listener) {
+        if (!listeners.contains(l)) listeners.add(l)
+    }
+
+    fun remove(l: Listener) {
+        listeners.remove(l)
+    }
+
+    fun init(ctx: Context) {
+        if (app != null) return
+        val a = ctx.applicationContext
+        app = a
+        chats = Chats(a)
+        Speaker.init(a)
+        voice = Voice(a, object : Voice.Callback {
+            override fun onState(listening: Boolean) {
+                if (!listening && state == State.LISTEN && !wakeRunning) {
+                    // результат придёт отдельно; если нет — вернёмся в покой
+                    main.postDelayed({ if (state == State.LISTEN && voice?.isActive != true) setState(State.IDLE) }, 400L)
+                }
+            }
+
+            override fun onPartial(t: String) {
+                for (l in listeners) l.onPartial(t)
+            }
+
+            override fun onResult(t: String) {
+                errorStreak = 0
+                if (wakeRunning) onWakeHeard(t) else onHeard(t)
+            }
+
+            override fun onError(msg: String) {
+                if (wakeRunning) {
+                    errorStreak++
+                    wakeRunning = false
+                    if (errorStreak < 6 && wakeOn) main.postDelayed({ resumeWake() }, 1500L)
+                    else notice(msg)
+                } else {
+                    setState(State.IDLE)
+                    notice(msg)
+                }
+            }
+
+            override fun onLevel(db: Float) {
+                for (l in listeners) l.onLevel(db)
+            }
+        })
+        openLast()
+    }
+
+    private fun ctx(): Context = app ?: throw IllegalStateException("Dialogue.init не вызван")
+
+    // ---------- чаты ----------
+
+    private fun openLast() {
+        val c = chats ?: return
+        val l = c.list()
+        if (l.isNotEmpty()) openChat(l[0].id) else newChat(false)
+    }
+
+    fun openChat(id: String) {
+        val c = chats ?: return
+        chatId = id
+        temporary = false
+        messages.clear()
+        messages.addAll(c.load(id))
+        for (l in listeners) l.onChanged()
+    }
+
+    fun newChat(temp: Boolean) {
+        val c = chats ?: return
+        Brain.cancel()
+        chatId = c.newId()
+        temporary = temp
+        messages.clear()
+        for (l in listeners) l.onChanged()
+    }
+
+    private fun persist() {
+        val c = chats ?: return
+        if (temporary || messages.isEmpty() || !Prefs(ctx()).saveHistory) return
+        c.save(chatId, messages)
+        val first = messages.firstOrNull { it.role == "u" }?.text ?: "Чат"
+        c.touch(chatId, c.titleFrom(first), System.currentTimeMillis())
+    }
+
+    fun clearCurrent() {
+        messages.clear()
+        chats?.delete(chatId)
+        for (l in listeners) l.onChanged()
+    }
+
+    // ---------- слух ----------
+
+    private fun setState(s: State) {
+        if (state == s) return
+        state = s
+        for (l in listeners) l.onState(s)
+    }
+
+    private fun notice(s: String) {
+        for (l in listeners) l.onNotice(s)
+    }
+
+    /** Нажатие на микрофон: слушать / остановить. */
+    fun toggleListen() {
+        when (state) {
+            State.IDLE -> listen()
+            else -> stopAll()
+        }
+    }
+
+    fun listen() {
+        val v = voice ?: return
+        Speaker.stop()
+        Brain.cancel()
+        v.stop()
+        wakeRunning = false
+        voiceTurn = true
+        setState(State.LISTEN)
+        v.start(false, -1)
+    }
+
+    fun stopAll() {
+        Speaker.stop()
+        Brain.cancel()
+        voice?.stop()
+        wakeRunning = false
+        setState(State.IDLE)
+        if (wakeOn) main.postDelayed({ resumeWake() }, 700L)
+    }
+
+    private val stopWords = Regex("^(?:абобус |абобыч )?(?:стоп|хватит|отмена|отмени|замолчи|молчи|тихо|прекрати)[.! ]*$", RegexOption.IGNORE_CASE)
+
+    private fun onHeard(t: String) {
+        val text = t.trim()
+        if (text.isEmpty()) {
+            setState(State.IDLE)
+            return
+        }
+        if (stopWords.matches(text)) {
+            stopAll()
+            return
+        }
+        submit(text, true)
+    }
+
+    // ---------- ответ ----------
+
+    /** Отправить фразу (с клавиатуры или голосом). */
+    fun submit(text: String, byVoice: Boolean) {
+        val c = ctx()
+        val prefs = Prefs(c)
+        voiceTurn = byVoice
+        Speaker.stop()
+        messages.add(Msg("u", text, System.currentTimeMillis()))
+        persist()
+        for (l in listeners) l.onChanged()
+        setState(State.THINK)
+        val hist = ArrayList<Msg>(messages)
+        Brain.handle(c, prefs, text, hist, { s ->
+            for (l in listeners) l.onNotice(s)
+        }) { answer ->
+            messages.add(Msg("a", answer, System.currentTimeMillis()))
+            persist()
+            for (l in listeners) {
+                l.onChanged()
+                l.onAnswer(text, answer)
+            }
+            finishTurn(answer, byVoice)
+        }
+    }
+
+    /** Что произнести вслух: без галочек и без длинных списков. */
+    fun speakable(answer: String): String {
+        val lines = answer.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return ""
+        val sb = StringBuilder()
+        for (ln in lines) {
+            val bad = ln.startsWith("✗") || ln.startsWith("⚠")
+            val clean = ln.removePrefix("✓").removePrefix("✗").removePrefix("⚠").trim()
+            if (clean.isEmpty()) continue
+            sb.append(clean)
+            if (!clean.endsWith(".") && !clean.endsWith("!") && !clean.endsWith("?")) sb.append('.')
+            sb.append(' ')
+            if (bad) break
+        }
+        val s = sb.toString().trim()
+        return if (s.length > 420) s.take(420).substringBeforeLast(' ') + "." else s
+    }
+
+    private fun finishTurn(answer: String, byVoice: Boolean) {
+        val prefs = Prefs(ctx())
+        val say = prefs.speak && (byVoice || prefs.speakAlways)
+        val sp = if (say) speakable(answer) else ""
+        if (sp.isNotEmpty()) {
+            setState(State.SPEAK)
+            Speaker.say(sp) { afterSpeech(byVoice) }
+        } else {
+            afterSpeech(byVoice)
+        }
+    }
+
+    private fun afterSpeech(byVoice: Boolean) {
+        val prefs = Prefs(ctx())
+        if (state == State.IDLE && !Speaker.speaking && voice?.isActive == true) return
+        if (byVoice && prefs.continueVoice) {
+            // дослушиваем следующую команду
+            setState(State.LISTEN)
+            voiceTurn = true
+            voice?.start(false, -1)
+            return
+        }
+        setState(State.IDLE)
+        if (wakeOn) main.postDelayed({ resumeWake() }, 600L)
+    }
+
+    // ---------- слово вызова ----------
+
+    fun setWake(on: Boolean) {
+        wakeOn = on
+        if (on) {
+            if (state == State.IDLE) resumeWake()
+        } else {
+            if (wakeRunning) {
+                wakeRunning = false
+                voice?.release()
+            }
+        }
+    }
+
+    private fun resumeWake() {
+        if (!wakeOn || state != State.IDLE || wakeRunning) return
+        val v = voice ?: return
+        wakeRunning = true
+        v.start(true, -1)
+    }
+
+    private fun onWakeHeard(t: String) {
+        wakeRunning = false
+        val prefs = Prefs(ctx())
+        val words = prefs.wakeWords.split(",", ";").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val low = t.lowercase().replace('ё', 'е')
+        var idx = -1
+        var len = 0
+        for (w in words) {
+            val k = low.indexOf(w)
+            if (k >= 0 && (idx < 0 || k < idx)) {
+                idx = k
+                len = w.length
+            }
+        }
+        if (idx < 0) {
+            // нечёткое совпадение по первому слову
+            val first = low.split(" ").firstOrNull() ?: ""
+            if (first.isNotEmpty() && words.any { Fuzzy.score(first, it) >= 80 }) {
+                idx = 0
+                len = first.length
+            }
+        }
+        if (idx < 0) {
+            resumeWake()
+            return
+        }
+        val rest = t.substring(minOf(t.length, idx + len)).trim().trimStart(',', '.', '!', ' ')
+        if (rest.length >= 2) {
+            voiceTurn = true
+            setState(State.LISTEN)
+            submit(rest, true)
+        } else {
+            listen()
+        }
+    }
+}
