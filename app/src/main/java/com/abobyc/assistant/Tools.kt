@@ -27,6 +27,38 @@ object Net {
         return HttpRes(code, text, 0)
     }
 
+    fun getBytes(url: String, timeoutMs: Int = 60000): Pair<Int, ByteArray> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "GET"
+        c.connectTimeout = 15000
+        c.readTimeout = timeoutMs
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", "ABOBYC/3")
+        val code = c.responseCode
+        val stream = if (code in 200..299) c.inputStream else c.errorStream
+        val bytes = if (stream != null) stream.use { it.readBytes() } else ByteArray(0)
+        c.disconnect()
+        return Pair(code, bytes)
+    }
+
+    fun request(method: String, url: String, headers: Map<String, String>, body: String?, timeoutMs: Int = 30000): HttpRes {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = method
+        c.connectTimeout = 15000
+        c.readTimeout = timeoutMs
+        for ((k, v) in headers) c.setRequestProperty(k, v)
+        if (body != null) {
+            c.doOutput = true
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        }
+        val code = c.responseCode
+        val retry = (c.getHeaderField("Retry-After") ?: "0").trim().toIntOrNull() ?: 0
+        val stream = if (code in 200..299) c.inputStream else c.errorStream
+        val text = if (stream != null) stream.bufferedReader().use { it.readText() } else ""
+        c.disconnect()
+        return HttpRes(code, text, retry)
+    }
+
     /** Быстрая проверка, отвечает ли адрес (для локального ИИ-сервера). */
     fun reachable(url: String, ms: Int): Boolean {
         return try {

@@ -38,9 +38,22 @@ object Ai {
         Provider(
             "poll", "Без ключа (pollinations)",
             "https://text.pollinations.ai/openai",
-            listOf("openai"), false, "",
-            "Работает сразу, но не чаще 1 вопроса в 30 секунд",
-            "openai"
+            listOf("openai-fast"), false, "",
+            "Работает сразу, но не чаще 1 вопроса в 45 секунд",
+            "openai-fast"
+        ),
+        Provider(
+            "kilo", "Без ключа (Kilo)",
+            "https://api.kilo.ai/api/gateway/chat/completions",
+            listOf("openrouter/free", "kilo-auto/free"), false, "",
+            "Бесплатный шлюз без регистрации, до 200 запросов в час",
+            "kilo-auto/free"
+        ),
+        Provider(
+            "ovh", "Без ключа (OVHcloud)",
+            "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
+            listOf("gpt-oss-120b", "Qwen3.6-27B"), false, "",
+            "Бесплатно без регистрации, 2 запроса в минуту"
         ),
         Provider(
             "deepseek", "DeepSeek",
@@ -108,7 +121,7 @@ object Ai {
         "TORCH", "ALARM", "TIMER", "REMIND", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET", "VOL_DELTA",
         "SETTING", "DND", "MEDIA", "NAV", "SCROLL", "CLICK", "TYPE", "CALL", "SMS", "SEARCH", "URL",
         "OPEN", "WEATHER", "MAPS", "MAPSEARCH", "PLAY", "NOTE", "COPY", "CALC", "TIME", "DATE", "BATTERY",
-        "MSG", "AGENT", "PICK", "SEND", "REMEMBER", "READ_SCREEN"
+        "MSG", "AGENT", "PICK", "SEND", "REMEMBER", "READ_SCREEN", "IMAGE"
     )
 
     @Volatile
@@ -136,7 +149,11 @@ object Ai {
             sb.append("Псевдонимы контактов (слово пользователя = имя в телефонной книге): ")
             sb.append(al.entries.joinToString("; ") { it.key + " = " + it.value }).append(".\n")
         }
-        sb.append("Отвечай по-русски, коротко и по делу (1–3 предложения, пока не просят подробнее). ")
+        when (prefs.replyStyle) {
+            0 -> sb.append("Отвечай по-русски, коротко и по делу (1–3 предложения, пока не просят подробнее). ")
+            2 -> sb.append("Отвечай по-русски подробно и по порядку: объясняй, приводи примеры, при необходимости списки. ")
+            else -> sb.append("Отвечай по-русски понятно и по делу (2–5 предложений, списком если так яснее). ")
+        }
         sb.append("Если пользователь просит что-то сделать на телефоне — верни действия. ")
         sb.append("Отвечай ТОЛЬКО одним JSON-объектом, без текста вне JSON:\n")
         sb.append("{\"reply\":\"короткий ответ пользователю\",\"actions\":[{\"kind\":\"...\",\"arg\":\"\",\"arg2\":\"\",\"app\":\"\",\"n\":0,\"n2\":0}]}\n")
@@ -149,42 +166,52 @@ object Ai {
         sb.append("PICK n=номер элемента списка сверху (первый чат = 1); CALL arg=имя или номер; SMS arg=кому arg2=текст; ")
         sb.append("MSG app=приложение (вк, телеграм, ватсап, смс или пусто — тогда то, что уже открыто) arg=кому (как назвал пользователь) arg2=текст сообщения; ")
         sb.append("AGENT arg=цель на экране для сложных задач из нескольких нажатий внутри приложения; ")
-        sb.append("REMEMBER arg=факт о пользователе, когда он просит запомнить (имя, привычки, предпочтения); ")
+        sb.append("REMEMBER arg=короткий факт о пользователе («Живёт в Самаре», «Любит чай без сахара»). Добавляй его САМ, когда пользователь рассказывает о себе устойчивое (имя, город, семья, питомцы, работа, вкусы, привычки, аллергии), даже если не просил запомнить. Не запоминай пароли, номера карт и прочие секреты; ")
+        sb.append("IMAGE arg=описание картинки, когда просят нарисовать или сгенерировать изображение; ")
         sb.append("SEARCH arg=запрос в Google; URL arg=адрес сайта; OPEN arg=название приложения; WEATHER arg=город; ")
         sb.append("MAPS arg=куда проложить маршрут; MAPSEARCH arg=что найти на карте; PLAY arg=песня или видео (поиск в YouTube); ")
         sb.append("NOTE arg=текст заметки; COPY arg=текст в буфер; CALC arg=выражение вроде 12*(3+4); TIME; DATE; BATTERY.\n")
         sb.append("Для OPEN бери название ТОЧНО из списка установленных приложений ниже (пользователь может говорить по-русски, например «аюграм» = AyuGram). ")
         sb.append("Для CALL, SMS и MSG в arg пиши имя так, как его назвал пользователь, не выдумывай.\n")
-        if (apps.isNotEmpty()) sb.append("Установленные приложения: ").append(apps).append("\n")
+        if (apps.isNotEmpty()) sb.append("Установленные приложения: ").append(apps.take(1800)).append("\n")
         sb.append("Для фактов и знаний отвечай сам в reply. Не придумывай kind вне списка.")
         return sb.toString()
     }
 
+    /** Бесплатная модель без ключа: берём ту, что сервис сам помечает как anonymous (обычно openai-fast). */
     private fun pollModel(): String {
         val c = pollCache
         if (c != null) return c
+        var m = "openai-fast"
         try {
             val r = Net.get("https://text.pollinations.ai/models", 6000)
             if (r.code == 200) {
                 val a = JSONArray(r.text)
-                if (a.length() > 0) {
-                    val first = a.get(0)
-                    val m = if (first is JSONObject) first.optString("name", "openai") else first.toString()
-                    pollCache = m
-                    return m
+                val names = ArrayList<String>()
+                for (i in 0 until a.length()) {
+                    val o = a.opt(i)
+                    if (o is JSONObject && o.optString("tier") == "anonymous") {
+                        val n = o.optString("name")
+                        if (n.isNotEmpty()) names.add(n)
+                    }
                 }
+                if (names.isNotEmpty() && !names.contains("openai-fast")) m = names[0]
+                pollCache = m
             }
         } catch (e: Exception) {
         }
-        return "openai"
+        return m
     }
+
+    /** Сервисы, которые недавно отказали из-за очереди: их спрашиваем в последнюю очередь. */
+    private val cool = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private fun errText(r: HttpRes, p: Provider): String {
         return when (r.code) {
             401, 403 -> p.name + ": ключ не подошёл (код " + r.code + "). Проверьте ключ в настройках."
             402 -> p.name + ": на счёте нет средств (код 402)."
             429 -> if (p.id == "poll") {
-                "Без ключа ИИ отвечает не чаще раза в 30 секунд. Добавьте ключ или запустите локальный ИИ (Профиль → Настройки → ИИ)."
+                "Без ключа ИИ отвечает не чаще раза в 45 секунд. Добавьте ключ или запустите локальный ИИ (Профиль → Настройки → ИИ)."
             } else {
                 p.name + ": лимит запросов исчерпан, подождите минуту."
             }
@@ -217,13 +244,16 @@ object Ai {
         out.add(sel)
         if (prefs.autoFallback) {
             for (p in providers) {
-                if (out.any { it.id == p.id } || p.id == "custom" || p.id == "poll" || p.id == "local") continue
+                if (out.any { it.id == p.id } || p.id == "custom" || p.id == "local" || !p.needsKey) continue
                 if (prefs.keyFor(p.id).isNotBlank()) out.add(p)
             }
-            if (out.none { it.id == "poll" }) out.add(byId("poll"))
+            for (id in listOf("poll", "kilo", "ovh")) {
+                if (out.none { it.id == id }) out.add(byId(id))
+            }
         }
         val l = if (needVision) out.filter { it.vision.isNotEmpty() || (it.id == "custom") } else out
-        return l
+        val now = System.currentTimeMillis()
+        return l.sortedBy { if ((cool[it.id] ?: 0L) > now) 1 else 0 }
     }
 
     private fun contentWithImage(text: String, image: String): JSONArray {
@@ -254,24 +284,41 @@ object Ai {
             models.add(p.vision)
         } else if (p.id == "local") {
             models.add(prefs.localModel.trim().ifEmpty { "local" })
+        } else if (p.id == "poll") {
+            val custom = prefs.aiModel.trim()
+            if (selected && custom.isNotEmpty() && Regex("^[A-Za-z0-9.-]+$").matches(custom)) models.add(custom)
+            models.add(pollModel())
+            if (!models.contains("openai-fast")) models.add("openai-fast")
         } else if (selected && prefs.aiModel.isNotBlank()) {
             models.add(prefs.aiModel.trim())
-        } else if (p.id == "poll") {
-            models.add(pollModel())
         } else {
             models.addAll(p.models)
         }
         if (models.isEmpty()) return Pair(null, "Укажите модель в настройках ИИ.")
 
+        // Без ключа длина запроса ограничена (у pollinations 16 000 знаков): лишнее обрезаем
+        val cap = if (p.id == "poll") 14500 else 60000
+        val sys = system.take(cap / 2)
+        val usr = user.take(if (p.id == "poll") 9000 else 30000)
+        var left = cap - sys.length - usr.length - 300
+        val used = ArrayList<Msg>()
+        for (m in history.asReversed()) {
+            if (m.role != "u" && m.text.startsWith("⚠")) continue
+            val t = Imgs.strip(m.text).lines().filter { !it.startsWith("🧠") }.joinToString("\n").trim().take(1500)
+            if (t.isEmpty()) continue
+            if (t.length > left || used.size >= 12) break
+            left -= t.length
+            used.add(0, Msg(m.role, t, m.ts))
+        }
         val msgs = JSONArray()
-        msgs.put(JSONObject().put("role", "system").put("content", system))
-        for (m in history) {
+        msgs.put(JSONObject().put("role", "system").put("content", sys))
+        for (m in used) {
             msgs.put(JSONObject().put("role", if (m.role == "u") "user" else "assistant").put("content", m.text))
         }
         if (image != null) {
-            msgs.put(JSONObject().put("role", "user").put("content", contentWithImage(user, image)))
+            msgs.put(JSONObject().put("role", "user").put("content", contentWithImage(usr, image)))
         } else {
-            msgs.put(JSONObject().put("role", "user").put("content", user))
+            msgs.put(JSONObject().put("role", "user").put("content", usr))
         }
 
         val local = p.id == "local"
@@ -289,7 +336,11 @@ object Ai {
                 if (r.code in 200..299) {
                     try {
                         val c = JSONObject(r.text).getJSONArray("choices").getJSONObject(0)
-                            .getJSONObject("message").getString("content")
+                            .getJSONObject("message").optString("content", "")
+                        if (c.isBlank() || c == "null") {
+                            lastErr = p.name + ": пустой ответ"
+                            break
+                        }
                         return Pair(c, null)
                     } catch (e: Exception) {
                         lastErr = p.name + ": непонятный ответ"
@@ -302,6 +353,9 @@ object Ai {
                     continue
                 }
                 lastErr = errText(r, p)
+                if (r.code == 402 || r.code == 429 || r.code in 500..599) {
+                    cool[p.id] = System.currentTimeMillis() + (if (r.retry > 0) r.retry * 1000L else 40000L)
+                }
                 if (r.code != 400 && r.code != 404) return Pair(null, lastErr)
                 break
             }
@@ -313,7 +367,7 @@ object Ai {
     fun complete(prefs: Prefs, system: String, history: List<Msg>, user: String, image: String? = null): Pair<String?, String?> {
         val list = chain(prefs, image != null)
         if (list.isEmpty()) {
-            return Pair(null, "Для разбора экрана по картинке нужен сервис, который видит изображения: Gemini, Groq, OpenRouter или Mistral (ключ в настройках). Пока читаю только текст.")
+            return Pair(null, "Нужен сервис, который видит изображения: Gemini, Groq, OpenRouter или Mistral (бесплатный ключ в настройках). Без ключа картинки понимает только Pollinations — включите «Резервные сервисы».")
         }
         val q = LinkedBlockingQueue<Triple<Int, String?, String?>>()
         var started = 0

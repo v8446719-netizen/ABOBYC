@@ -58,6 +58,8 @@ fun Pages.themePage(): View {
         a.recreateTheme()
     })
     col.addView(hintText("Тема меняет цвет акцентов, кнопок и островка. Оформление самого островка — Вызов → Оформление островка."))
+    col.addView(sectionLabel("Чат"))
+    col.addView(chipsRow("Размер текста в чате", listOf("Компактный", "Обычный", "Крупный"), prefs.chatSize.coerceIn(0, 2)) { prefs.chatSize = it })
     return col
 }
 
@@ -240,6 +242,7 @@ fun Pages.aiPage(): View {
         toggleRow("sparkle", "Умный режим (ИИ)", "Понимает вопросы и сложные команды", prefs.ai) { prefs.ai = it },
         toggleRow("refresh", "Резервные сервисы", "Если один не отвечает — спросить другой", prefs.autoFallback) { prefs.autoFallback = it }
     ))
+    col.addView(chipsRow("Стиль ответов", listOf("Коротко", "Обычно", "Подробно"), prefs.replyStyle.coerceIn(0, 2)) { prefs.replyStyle = it })
     col.addView(sectionLabel("Сервис"))
     val p = Ai.byId(prefs.aiProv)
     col.addView(group(

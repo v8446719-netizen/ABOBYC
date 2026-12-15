@@ -105,12 +105,12 @@ class Chats(ctx: Context) {
     fun preview(id: String): String {
         val l = load(id)
         val m = l.lastOrNull() ?: return ""
-        return m.text.replace("\n", " ").take(80)
+        return Imgs.strip(m.text).replace("\n", " ").take(80)
     }
 
     fun export(id: String): String {
         val sb = StringBuilder()
-        for (m in load(id)) sb.append(if (m.role == "u") "Вы: " else "ABOBYC: ").append(m.text).append("\n\n")
+        for (m in load(id)) sb.append(if (m.role == "u") "Вы: " else "ABOBYC: ").append(Imgs.strip(m.text)).append("\n\n")
         return sb.toString().trim()
     }
 

@@ -533,7 +533,8 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
     fun memoryPage(): View {
         val col = vbox()
         col.addView(group(
-            toggleRow("brain", "Память включена", "ИИ учитывает факты о вас в ответах", prefs.memoryOn) { prefs.memoryOn = it }
+            toggleRow("brain", "Память включена", "ИИ учитывает факты о вас в ответах", prefs.memoryOn) { prefs.memoryOn = it },
+            toggleRow("sparkle", "Запоминать самому", "Имя, город, близкие, вкусы и привычки — из ваших слов в чате", prefs.autoMemory) { prefs.autoMemory = it }
         ))
         col.addView(sectionLabel("Что я помню"))
         val mem = prefs.memory()

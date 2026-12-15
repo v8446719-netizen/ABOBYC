@@ -280,6 +280,18 @@ object Icons {
                 path.lineTo(9f, 18f); path.lineTo(5f, 21f); path.lineTo(5f, 18f); path.cubicTo(3.9f, 18f, 3f, 17.1f, 3f, 16f); path.close()
                 c.drawPath(path, p)
             }
+            "image" -> {
+                rr(c, p, 3f, 4f, 21f, 20f, 3.5f)
+                c.drawCircle(9f, 10f, 1.7f, p)
+                path.moveTo(4f, 18f); path.lineTo(10f, 12.5f); path.lineTo(14f, 16.5f); path.lineTo(16.5f, 14f); path.lineTo(20f, 17.5f)
+                c.drawPath(path, p)
+            }
+            "file" -> {
+                path.moveTo(6f, 3f); path.lineTo(14f, 3f); path.lineTo(19f, 8f); path.lineTo(19f, 21f); path.lineTo(6f, 21f); path.close()
+                path.moveTo(14f, 3f); path.lineTo(14f, 8f); path.lineTo(19f, 8f)
+                c.drawPath(path, p)
+                line(c, p, 9f, 13f, 16f, 13f); line(c, p, 9f, 17f, 16f, 17f)
+            }
             else -> c.drawCircle(12f, 12f, 8f, p)
         }
     }

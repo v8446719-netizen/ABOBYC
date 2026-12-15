@@ -298,6 +298,21 @@ class Prefs(ctx: Context) {
         get() = bool("memory_on", true)
         set(v) = putB("memory_on", v)
 
+    /** Сам запоминать факты из слов пользователя (имя, город, близкие, вкусы). */
+    var autoMemory: Boolean
+        get() = bool("auto_memory", true)
+        set(v) = putB("auto_memory", v)
+
+    /** Стиль ответов: 0 коротко, 1 обычно, 2 подробно. */
+    var replyStyle: Int
+        get() = int("reply_style", 1)
+        set(v) = putI("reply_style", v)
+
+    /** Размер текста в чате: 0 компактный, 1 обычный, 2 крупный. */
+    var chatSize: Int
+        get() = int("chat_size", 0)
+        set(v) = putI("chat_size", v)
+
     fun memory(): MutableList<String> = readList("memory")
     fun saveMemory(l: List<String>) = writeList("memory", l)
 

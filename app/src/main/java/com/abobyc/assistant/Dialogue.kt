@@ -89,6 +89,7 @@ object Dialogue {
                 for (l in listeners) l.onLevel(db)
             }
         })
+        Imgs.cleanup(a)
         openLast()
     }
 
@@ -201,23 +202,75 @@ object Dialogue {
         persist()
         for (l in listeners) l.onChanged()
         setState(State.THINK)
+        val learned = if (prefs.memoryOn && prefs.autoMemory) Memo.learn(prefs, text) else emptyList()
         val hist = ArrayList<Msg>(messages)
         Brain.handle(c, prefs, text, hist, { s ->
             for (l in listeners) l.onNotice(s)
         }) { answer ->
-            messages.add(Msg("a", answer, System.currentTimeMillis()))
+            deliver(text, answer, learned, byVoice)
+        }
+    }
+
+    /** Фото или файл + вопрос. mode: auto — спросить про вложение, edit — изменить фото. */
+    fun submitAttach(text: String, item: Attach.Item, mode: String) {
+        val c = ctx()
+        val prefs = Prefs(c)
+        voiceTurn = false
+        Speaker.stop()
+        val head = if (item.kind == "photo" && item.path != null) Imgs.marker(item.path) else "📎 " + item.name
+        messages.add(Msg("u", if (text.isNotEmpty()) head + "\n" + text else head, System.currentTimeMillis()))
+        persist()
+        for (l in listeners) l.onChanged()
+        setState(State.THINK)
+        val hist = ArrayList<Msg>(messages)
+        Brain.attach(c, prefs, text, item, mode, hist, { s ->
+            for (l in listeners) l.onNotice(s)
+        }) { answer ->
+            deliver(text, answer, emptyList(), false)
+        }
+    }
+
+    private fun deliver(userText: String, answer0: String, learned: List<String>, byVoice: Boolean) {
+        val mem = if (learned.isEmpty()) "" else "🧠 Запомнил: " + learned.joinToString("; ")
+        val answer = if (mem.isEmpty()) answer0 else if (answer0.isBlank()) mem else answer0 + "\n" + mem
+        messages.add(Msg("a", answer, System.currentTimeMillis()))
+        persist()
+        for (l in listeners) {
+            l.onChanged()
+            l.onAnswer(userText, answer)
+        }
+        finishTurn(answer, byVoice)
+    }
+
+    /** Ответить ещё раз на последний текстовый вопрос. */
+    fun regenerate() {
+        if (state != State.IDLE) return
+        var i = messages.size - 1
+        while (i >= 0 && messages[i].role != "u") i--
+        if (i < 0) return
+        val t = messages[i].text
+        if (Imgs.hasImage(t) || t.startsWith("📎")) {
+            notice("Повторить можно только текстовый запрос")
+            return
+        }
+        while (messages.size > i) messages.removeAt(messages.size - 1)
+        submit(t, false)
+    }
+
+    fun deleteMessage(m: Msg) {
+        messages.remove(m)
+        if (messages.isEmpty()) {
+            clearCurrent()
+        } else {
             persist()
-            for (l in listeners) {
-                l.onChanged()
-                l.onAnswer(text, answer)
-            }
-            finishTurn(answer, byVoice)
+            for (l in listeners) l.onChanged()
         }
     }
 
     /** Что произнести вслух: без галочек и без длинных списков. */
     fun speakable(answer: String): String {
-        val lines = answer.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        if (Imgs.hasImage(answer)) return "Готово"
+        val lines = answer.split("\n").map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("🧠") }
         if (lines.isEmpty()) return ""
         val sb = StringBuilder()
         for (ln in lines) {

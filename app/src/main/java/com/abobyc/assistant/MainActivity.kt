@@ -1,7 +1,17 @@
 package com.abobyc.assistant
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.Dialog
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Outline
+import android.util.LruCache
+import android.view.ViewOutlineProvider
+import android.widget.ImageView
+import java.util.Calendar
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -402,6 +412,207 @@ class MainActivity : Activity() {
 
     // ---------- экран чата ----------
 
+    private var pendingPick: ((Uri?) -> Unit)? = null
+    private val thumbs = LruCache<String, Bitmap>(8)
+
+    /** Выбор файла или фото из системного окна. */
+    fun pickContent(mime: String, cb: (Uri?) -> Unit) {
+        pendingPick = cb
+        val i = Intent(Intent.ACTION_GET_CONTENT)
+        i.type = mime
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        try {
+            startActivityForResult(Intent.createChooser(i, "Выберите"), 77)
+        } catch (e: Exception) {
+            pendingPick = null
+            toast("Не нашёл приложение для выбора файла")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 77) {
+            val cb = pendingPick
+            pendingPick = null
+            cb?.invoke(if (resultCode == RESULT_OK) data?.data else null)
+        }
+    }
+
+    private fun thumbOf(path: String, side: Int): Bitmap? {
+        val k = path + "@" + side
+        val c = thumbs.get(k)
+        if (c != null) return c
+        val b = Imgs.thumb(path, side) ?: return null
+        thumbs.put(k, b)
+        return b
+    }
+
+    private fun roundClip(v: View, radiusDp: Float) {
+        v.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, dpf(radiusDp))
+            }
+        }
+        v.clipToOutline = true
+    }
+
+    private fun pulse(v: View) {
+        val a = ObjectAnimator.ofFloat(v, "alpha", 1f, 0.3f)
+        a.duration = 800
+        a.repeatMode = ValueAnimator.REVERSE
+        a.repeatCount = ValueAnimator.INFINITE
+        v.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(x: View) {
+                if (!a.isStarted) a.start()
+            }
+
+            override fun onViewDetachedFromWindow(x: View) {
+                a.cancel()
+            }
+        })
+    }
+
+    private fun chatSp(): Float = when (prefs.chatSize) {
+        1 -> 15.5f
+        2 -> 17f
+        else -> 14f
+    }
+
+    private fun attachBtn(icon: String, label: String, onClick: () -> Unit): View {
+        val r = LinearLayout(this)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.gravity = Gravity.CENTER
+        r.setPadding(dp(10), dp(14), dp(10), dp(14))
+        r.background = bg(C.TILE, dp(24), 1, C.LINE)
+        val il = LinearLayout.LayoutParams(dp(20), dp(20))
+        il.rightMargin = dp(8)
+        r.addView(IconView(this, icon, C.TEXT), il)
+        r.addView(tv(label, 14.5f, C.TEXT, true))
+        r.setOnClickListener { onClick() }
+        r.press()
+        return r
+    }
+
+    private fun twoRow(a: View, b: View): LinearLayout {
+        val r = LinearLayout(this)
+        r.orientation = LinearLayout.HORIZONTAL
+        val l1 = LinearLayout.LayoutParams(0, WRAP, 1f)
+        l1.rightMargin = dp(5)
+        val l2 = LinearLayout.LayoutParams(0, WRAP, 1f)
+        l2.leftMargin = dp(5)
+        r.addView(a, l1)
+        r.addView(b, l2)
+        return r
+    }
+
+    private fun saveImg(path: String) {
+        val u = Imgs.saveToGallery(this, path)
+        toast(if (u != null) "Сохранено в Pictures/ABOBYC" else "Не удалось сохранить")
+    }
+
+    private fun shareImg(path: String) {
+        val u = Imgs.saveToGallery(this, path)
+        if (u == null) {
+            toast("Не удалось поделиться")
+            return
+        }
+        val i = Intent(Intent.ACTION_SEND)
+        i.type = "image/jpeg"
+        i.putExtra(Intent.EXTRA_STREAM, u)
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(Intent.createChooser(i, "Поделиться"))
+        } catch (e: Exception) {
+            toast("Не нашёл, чем поделиться")
+        }
+    }
+
+    private fun shareText(t: String) {
+        val i = Intent(Intent.ACTION_SEND)
+        i.type = "text/plain"
+        i.putExtra(Intent.EXTRA_TEXT, t)
+        try {
+            startActivity(Intent.createChooser(i, "Поделиться"))
+        } catch (e: Exception) {
+            toast("Не нашёл, чем поделиться")
+        }
+    }
+
+    /** Картинка на весь экран с кнопками. */
+    private fun showImage(path: String) {
+        val d = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val fl = FrameLayout(this)
+        fl.setBackgroundColor(Color.BLACK)
+        val iv = ImageView(this)
+        iv.scaleType = ImageView.ScaleType.FIT_CENTER
+        val b = Imgs.thumb(path, 2048)
+        if (b != null) iv.setImageBitmap(b)
+        iv.setOnClickListener { d.dismiss() }
+        fl.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER
+        bar.setPadding(dp(16), dp(10), dp(16), dp(26))
+        bar.addView(pillBtn("Сохранить", "download") { saveImg(path) })
+        val sl = LinearLayout.LayoutParams(WRAP, WRAP)
+        sl.leftMargin = dp(10)
+        bar.addView(pillBtn("Поделиться", "share") { shareImg(path) }, sl)
+        fl.addView(bar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        d.setContentView(fl)
+        d.show()
+    }
+
+    /** Долгое нажатие на сообщение. */
+    private fun messageMenu(m: Msg) {
+        val names = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        val img = Imgs.firstPath(m.text)
+        val plain = Imgs.strip(m.text).replace("[картинка]", "").replace(Regex("\n{2,}"), "\n").trim()
+        if (img != null) {
+            names.add("Открыть картинку")
+            acts.add { showImage(img) }
+            names.add("Сохранить в галерею")
+            acts.add { saveImg(img) }
+            names.add("Поделиться картинкой")
+            acts.add { shareImg(img) }
+        }
+        if (plain.isNotEmpty()) {
+            names.add("Копировать текст")
+            acts.add { copyText(plain) }
+            names.add("Поделиться текстом")
+            acts.add { shareText(plain) }
+        }
+        if (m.role == "a" && plain.isNotEmpty()) {
+            names.add("Озвучить")
+            acts.add {
+                val sp = Dialogue.speakable(m.text)
+                if (sp.isNotEmpty()) Speaker.say(sp)
+            }
+        }
+        if (m.role == "a" && Dialogue.messages.lastOrNull() === m) {
+            names.add("Ответить ещё раз")
+            acts.add { Dialogue.regenerate() }
+        }
+        if (plain.isNotEmpty()) {
+            names.add("Запомнить")
+            acts.add {
+                if (!prefs.memoryOn) {
+                    toast("Память выключена")
+                } else {
+                    val cur = prefs.memory()
+                    val v = plain.replace(Regex("^[✓✗⚠]\\s*"), "").take(160)
+                    if (!cur.contains(v)) cur.add(v)
+                    prefs.saveMemory(cur)
+                    toast("Запомнил")
+                }
+            }
+        }
+        names.add("Удалить сообщение")
+        acts.add { Dialogue.deleteMessage(m) }
+        choiceDialog("Сообщение", names, -1) { i -> acts[i]() }
+    }
+
     fun openChat() {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
@@ -410,12 +621,12 @@ class MainActivity : Activity() {
         val head = LinearLayout(this)
         head.orientation = LinearLayout.HORIZONTAL
         head.gravity = Gravity.CENTER_VERTICAL
-        head.setPadding(dp(14), dp(10), dp(14), dp(6))
-        head.addView(circleBtn("back", 44, false) { pop() })
-        val title = tv("", 15f, C.SUB, true)
+        head.setPadding(dp(12), dp(8), dp(12), dp(4))
+        head.addView(circleBtn("back", 38, false) { pop() })
+        val title = tv("", 14f, C.SUB, true)
         title.gravity = Gravity.CENTER
         head.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
-        head.addView(circleBtn("trash", 44, false) {
+        head.addView(circleBtn("trash", 38, false) {
             if (Dialogue.messages.isEmpty()) {
                 toast("Чат пуст")
             } else {
@@ -428,74 +639,196 @@ class MainActivity : Activity() {
         scroll.isVerticalScrollBarEnabled = false
         val msgs = LinearLayout(this)
         msgs.orientation = LinearLayout.VERTICAL
-        msgs.setPadding(dp(16), dp(8), dp(16), dp(12))
+        msgs.setPadding(dp(14), dp(6), dp(14), dp(10))
         scroll.addView(msgs, FrameLayout.LayoutParams(MATCH, WRAP))
         col.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
-        val status = tv("", 13f, C.SUB)
+        val status = tv("", 12f, C.SUB)
         status.gravity = Gravity.CENTER
-        status.setPadding(dp(16), dp(2), dp(16), dp(4))
+        status.setPadding(dp(16), dp(2), dp(16), dp(3))
         status.maxLines = 2
         col.addView(status, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        // вложение (одно за раз)
+        var attach: Attach.Item? = null
+        val attRow = LinearLayout(this)
+        attRow.orientation = LinearLayout.HORIZONTAL
+        attRow.setPadding(dp(14), dp(2), dp(14), dp(4))
+        attRow.visibility = View.GONE
+        col.addView(attRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
         val comp = LinearLayout(this)
         comp.orientation = LinearLayout.HORIZONTAL
         comp.gravity = Gravity.CENTER_VERTICAL
-        comp.setPadding(dp(12), dp(4), dp(12), dp(4))
-        val plus = circleBtn("plus", 48, false) {
-            choiceDialog("Действия", listOf("Новый чат", "Временный чат (не сохраняется)", "Что на экране?", "Что ты умеешь?"), -1) { i ->
-                when (i) {
-                    0 -> Dialogue.newChat(false)
-                    1 -> Dialogue.newChat(true)
-                    2 -> {
-                        toast("Откройте нужное приложение — смотрю через 5 секунд")
-                        moveTaskToBack(true)
-                        Dialogue.submit("что на экране", false)
-                    }
-                    else -> Dialogue.submit("что ты умеешь", false)
-                }
-            }
-        }
-        comp.addView(plus)
+        comp.setPadding(dp(10), dp(2), dp(10), dp(2))
+
         val input = EditText(this)
         input.hint = "Сообщение"
         input.setHintTextColor(C.SUB)
         input.setTextColor(C.TEXT)
-        input.textSize = 16f
+        input.textSize = 15f
         input.maxLines = 4
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         input.imeOptions = EditorInfo.IME_ACTION_SEND
-        input.setPadding(dp(18), dp(12), dp(18), dp(12))
-        input.background = bg(C.CARD, dp(26), 1, C.LINE)
+        input.setPadding(dp(16), dp(9), dp(16), dp(9))
+        input.background = bg(C.CARD, dp(22), 1, C.LINE)
+        val actionHolder = FrameLayout(this)
+
+        fun setAction() {
+            actionHolder.removeAllViews()
+            val has = input.text.toString().isNotBlank() || attach != null
+            val busy = Dialogue.state != Dialogue.State.IDLE
+            val icon = if (has) "send" else if (busy) "stop" else "wave"
+            val b = circleBtn(icon, 42, true) {
+                if (has) {
+                    val t = input.text.toString().trim()
+                    val a = attach
+                    input.setText("")
+                    attach = null
+                    attRow.removeAllViews()
+                    attRow.visibility = View.GONE
+                    if (a != null) Dialogue.submitAttach(t, a, "auto") else Dialogue.submit(t, false)
+                } else {
+                    Dialogue.toggleListen()
+                }
+            }
+            actionHolder.addView(b, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+
+        fun renderAttach() {
+            attRow.removeAllViews()
+            val a = attach
+            if (a == null) {
+                attRow.visibility = View.GONE
+                setAction()
+                return
+            }
+            attRow.visibility = View.VISIBLE
+            val chip = LinearLayout(this)
+            chip.orientation = LinearLayout.HORIZONTAL
+            chip.gravity = Gravity.CENTER_VERTICAL
+            chip.setPadding(dp(8), dp(6), dp(8), dp(6))
+            chip.background = bg(C.CARD, dp(16), 1, C.LINE)
+            val th = if (a.path != null) thumbOf(a.path, 160) else null
+            if (th != null) {
+                val iv = ImageView(this)
+                iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                iv.setImageBitmap(th)
+                roundClip(iv, 10f)
+                chip.addView(iv, LinearLayout.LayoutParams(dp(36), dp(36)))
+            } else {
+                chip.addView(IconView(this, "file", C.TEXT), LinearLayout.LayoutParams(dp(24), dp(24)))
+            }
+            val lbl = LinearLayout(this)
+            lbl.orientation = LinearLayout.VERTICAL
+            lbl.addView(tv(a.name.take(30), 13f, C.TEXT, true))
+            lbl.addView(tv("Вложение 1/1 · напишите вопрос и отправьте", 11f, C.SUB))
+            val ll = LinearLayout.LayoutParams(WRAP, WRAP)
+            ll.leftMargin = dp(10)
+            ll.rightMargin = dp(10)
+            chip.addView(lbl, ll)
+            chip.addView(circleBtn("close", 28, false) {
+                attach = null
+                attRow.removeAllViews()
+                attRow.visibility = View.GONE
+                setAction()
+            })
+            attRow.addView(chip, LinearLayout.LayoutParams(WRAP, WRAP))
+            setAction()
+        }
+
+        fun loadAttach(uri: Uri, then: (Attach.Item) -> Unit) {
+            toast("Читаю вложение…")
+            Thread {
+                val r = Attach.read(this, uri)
+                runOnUiThread {
+                    val item = r.first
+                    if (item != null) then(item) else toast(r.second ?: "Не получилось прочитать")
+                }
+            }.start()
+        }
+
+        fun showAttachSheet() {
+            sheet("Прикрепить") { box, dismiss ->
+                box.addView(twoRow(
+                    attachBtn("image", "Фото") {
+                        dismiss()
+                        pickContent("image/*") { u ->
+                            if (u != null) loadAttach(u) { a ->
+                                attach = a
+                                renderAttach()
+                            }
+                        }
+                    },
+                    attachBtn("file", "Файл") {
+                        dismiss()
+                        pickContent("*/*") { u ->
+                            if (u != null) loadAttach(u) { a ->
+                                attach = a
+                                renderAttach()
+                            }
+                        }
+                    }
+                ))
+                val l2 = tv("Создать", 12f, C.SUB, true)
+                l2.setPadding(dp(4), dp(14), 0, dp(6))
+                box.addView(l2)
+                box.addView(twoRow(
+                    attachBtn("sparkle", "Нарисовать") {
+                        dismiss()
+                        inputDialog("Что нарисовать?", "Например: кот-космонавт на Луне", "", true, "Нарисовать") { t ->
+                            if (t.isNotEmpty()) Dialogue.submit("нарисуй " + t, false)
+                        }
+                    },
+                    attachBtn("pencil", "Изменить фото") {
+                        dismiss()
+                        pickContent("image/*") { u ->
+                            if (u != null) loadAttach(u) { a ->
+                                inputDialog("Что изменить?", "Например: сделай небо розовым", "", true, "Изменить") { t ->
+                                    if (t.isNotEmpty()) Dialogue.submitAttach(t, a, "edit")
+                                }
+                            }
+                        }
+                    }
+                ))
+                val l3 = tv("Ещё", 12f, C.SUB, true)
+                l3.setPadding(dp(4), dp(14), 0, dp(2))
+                box.addView(l3)
+                val more = listOf("Новый чат", "Временный чат (не сохраняется)", "Что на экране?")
+                for ((idx, label) in more.withIndex()) {
+                    val r = tv(label, 14.5f, C.TEXT)
+                    r.setPadding(dp(4), dp(10), dp(4), dp(10))
+                    r.setOnClickListener {
+                        dismiss()
+                        when (idx) {
+                            0 -> Dialogue.newChat(false)
+                            1 -> Dialogue.newChat(true)
+                            else -> {
+                                toast("Откройте нужное приложение — смотрю через 5 секунд")
+                                moveTaskToBack(true)
+                                Dialogue.submit("что на экране", false)
+                            }
+                        }
+                    }
+                    box.addView(r)
+                }
+                box.addView(hintText("Для ответа вложение отправляется ИИ-сервису. Файл приложение не сохраняет; копия фото остаётся только в этом чате на телефоне."))
+            }
+        }
+
+        val plus = circleBtn("plus", 42, false) { showAttachSheet() }
+        comp.addView(plus)
         val il = LinearLayout.LayoutParams(0, WRAP, 1f)
         il.leftMargin = dp(8)
         il.rightMargin = dp(8)
         comp.addView(input, il)
-        val actionHolder = FrameLayout(this)
-        comp.addView(actionHolder, LinearLayout.LayoutParams(dp(48), dp(48)))
+        comp.addView(actionHolder, LinearLayout.LayoutParams(dp(42), dp(42)))
         col.addView(comp, LinearLayout.LayoutParams(MATCH, WRAP))
-        val warn = tv("ИИ может ошибаться", 11.5f, C.SUB)
+        val warn = tv("ИИ может ошибаться", 11f, C.SUB)
         warn.gravity = Gravity.CENTER
-        warn.setPadding(0, dp(2), 0, dp(10))
+        warn.setPadding(0, dp(2), 0, dp(8))
         col.addView(warn, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        fun send() {
-            val t = input.text.toString().trim()
-            if (t.isEmpty()) return
-            input.setText("")
-            Dialogue.submit(t, false)
-        }
-
-        fun setAction() {
-            actionHolder.removeAllViews()
-            val has = input.text.toString().isNotBlank()
-            val busy = Dialogue.state != Dialogue.State.IDLE
-            val icon = if (has) "send" else if (busy) "stop" else "wave"
-            val b = circleBtn(icon, 48, true) {
-                if (has) send() else Dialogue.toggleListen()
-            }
-            actionHolder.addView(b, FrameLayout.LayoutParams(MATCH, MATCH))
-        }
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
@@ -503,7 +836,15 @@ class MainActivity : Activity() {
         })
         input.setOnEditorActionListener { _, id, _ ->
             if (id == EditorInfo.IME_ACTION_SEND) {
-                send()
+                val t = input.text.toString().trim()
+                val a = attach
+                if (t.isNotEmpty() || a != null) {
+                    input.setText("")
+                    attach = null
+                    attRow.removeAllViews()
+                    attRow.visibility = View.GONE
+                    if (a != null) Dialogue.submitAttach(t, a, "auto") else Dialogue.submit(t, false)
+                }
                 true
             } else false
         }
@@ -519,8 +860,9 @@ class MainActivity : Activity() {
             } else {
                 for (m in l) msgs.addView(bubble(m))
                 if (Dialogue.state == Dialogue.State.THINK) {
-                    val t = tv("Думаю…", 15f, C.SUB)
-                    t.setPadding(dp(6), dp(8), 0, dp(8))
+                    val t = tv("Думаю…", 13f, C.SUB)
+                    t.setPadding(dp(4), dp(6), 0, dp(6))
+                    pulse(t)
                     msgs.addView(t)
                 }
             }
@@ -533,7 +875,6 @@ class MainActivity : Activity() {
                 setAction()
                 status.text = when (s) {
                     Dialogue.State.LISTEN -> "Слушаю…"
-                    Dialogue.State.THINK -> "Думаю…"
                     Dialogue.State.SPEAK -> "Отвечаю…"
                     else -> ""
                 }
@@ -562,25 +903,40 @@ class MainActivity : Activity() {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.gravity = Gravity.CENTER_HORIZONTAL
-        box.setPadding(0, dp(60), 0, 0)
-        box.addView(LogoView(this, C.TEXT), LinearLayout.LayoutParams(dp(84), dp(84)))
+        box.setPadding(dp(8), dp(30), dp(8), 0)
+        box.addView(LogoView(this, C.TEXT), LinearLayout.LayoutParams(dp(56), dp(56)))
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val hello = when (h) {
+            in 5..11 -> "Доброе утро"
+            in 12..17 -> "Добрый день"
+            in 18..22 -> "Добрый вечер"
+            else -> "Доброй ночи"
+        }
         val n = prefs.name
-        val t = tv(if (n.isNotEmpty()) "Привет, " + n else "Привет", 28f, C.TEXT, true)
-        t.setPadding(0, dp(18), 0, dp(6))
+        val t = tv(if (n.isNotEmpty()) hello + ", " + n else hello, 22f, C.TEXT, true)
+        t.setPadding(0, dp(14), 0, dp(4))
+        t.gravity = Gravity.CENTER
         box.addView(t)
-        box.addView(tv("Скажите или напишите, что сделать", 14f, C.SUB))
+        val sub = tv("Спросите, попросите что-то сделать на телефоне или нарисуйте идею", 13f, C.SUB)
+        sub.gravity = Gravity.CENTER
+        box.addView(sub)
         val chips = LinearLayout(this)
         chips.orientation = LinearLayout.VERTICAL
-        chips.setPadding(0, dp(26), 0, 0)
-        for (s in listOf("Что ты умеешь?", "Какая погода?", "Открой Telegram", "Поставь таймер на 5 минут")) {
-            val c = tv(s, 15f, C.TEXT)
+        chips.gravity = Gravity.CENTER_HORIZONTAL
+        chips.setPadding(0, dp(20), 0, 0)
+        val tips = listOf(
+            "Сводка", "Нарисуй рыжего кота в космосе", "Что на экране?", "Какая погода?",
+            "Придумай идею для ужина", "Переведи «good luck» на французский", "Что ты умеешь?"
+        )
+        for (s in tips) {
+            val c = tv(s, 13.5f, C.TEXT)
             c.gravity = Gravity.CENTER
-            c.setPadding(dp(20), dp(12), dp(20), dp(12))
-            c.background = bg(C.CARD, dp(24), 1, C.LINE)
+            c.setPadding(dp(16), dp(9), dp(16), dp(9))
+            c.background = bg(C.CARD, dp(20), 1, C.LINE)
             c.setOnClickListener { onChip(s) }
             c.press()
             val cl = LinearLayout.LayoutParams(WRAP, WRAP)
-            cl.topMargin = dp(8)
+            cl.topMargin = dp(7)
             cl.gravity = Gravity.CENTER_HORIZONTAL
             chips.addView(c, cl)
         }
@@ -593,26 +949,54 @@ class MainActivity : Activity() {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = if (mine) Gravity.END else Gravity.START
-        val t = TextView(this)
-        t.setTextColor(if (mine) C.TEXT else C.TEXT)
-        t.textSize = 16f
-        t.setLineSpacing(0f, 1.1f)
-        t.setTextIsSelectable(false)
-        t.text = if (mine) m.text else md(m.text)
-        t.maxWidth = (resources.displayMetrics.widthPixels * 0.82f).toInt()
-        if (mine) {
-            t.setPadding(dp(16), dp(11), dp(16), dp(11))
-            t.background = bg(C.TILE, dp(22))
-        } else {
-            t.setPadding(dp(4), dp(8), dp(8), dp(8))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.gravity = if (mine) Gravity.END else Gravity.START
+        val maxW = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+        for ((isImg, s) in Imgs.split(m.text)) {
+            if (isImg) {
+                val th = thumbOf(s, 720)
+                val iv = ImageView(this)
+                iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                val w = minOf(maxW, dp(250))
+                var hh = dp(180)
+                if (th != null) {
+                    iv.setImageBitmap(th)
+                    hh = (w.toFloat() * th.height.toFloat() / th.width.toFloat()).toInt().coerceIn(dp(90), dp(340))
+                } else {
+                    iv.setBackgroundColor(C.TILE)
+                }
+                roundClip(iv, 16f)
+                iv.setOnClickListener { if (th != null) showImage(s) }
+                iv.setOnLongClickListener {
+                    messageMenu(m)
+                    true
+                }
+                val il = LinearLayout.LayoutParams(w, hh)
+                il.topMargin = dp(2)
+                il.bottomMargin = dp(2)
+                col.addView(iv, il)
+            } else {
+                val t = tv("", chatSp(), C.TEXT)
+                t.setLineSpacing(0f, 1.08f)
+                t.text = if (mine) s else md(s)
+                t.maxWidth = maxW
+                if (mine) {
+                    t.setPadding(dp(13), dp(8), dp(13), dp(8))
+                    t.background = bg(C.TILE, dp(18))
+                } else {
+                    t.setPadding(dp(2), dp(4), dp(6), dp(4))
+                }
+                t.setOnLongClickListener {
+                    messageMenu(m)
+                    true
+                }
+                col.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
+            }
         }
-        t.setOnLongClickListener {
-            copyText(m.text)
-            true
-        }
-        row.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
+        row.addView(col, LinearLayout.LayoutParams(WRAP, WRAP))
         val lp = LinearLayout.LayoutParams(MATCH, WRAP)
-        lp.topMargin = dp(6)
+        lp.topMargin = dp(5)
         row.layoutParams = lp
         return row
     }
