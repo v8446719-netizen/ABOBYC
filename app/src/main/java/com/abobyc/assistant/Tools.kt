@@ -27,10 +27,25 @@ object Net {
         return HttpRes(code, text, 0)
     }
 
-    fun post(url: String, key: String, body: String, timeoutMs: Int = 60000): HttpRes {
+    /** Быстрая проверка, отвечает ли адрес (для локального ИИ-сервера). */
+    fun reachable(url: String, ms: Int): Boolean {
+        return try {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.requestMethod = "GET"
+            c.connectTimeout = ms
+            c.readTimeout = ms
+            val code = c.responseCode
+            c.disconnect()
+            code in 200..499
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun post(url: String, key: String, body: String, timeoutMs: Int = 60000, connectMs: Int = 15000): HttpRes {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"
-        c.connectTimeout = 15000
+        c.connectTimeout = connectMs
         c.readTimeout = timeoutMs
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")

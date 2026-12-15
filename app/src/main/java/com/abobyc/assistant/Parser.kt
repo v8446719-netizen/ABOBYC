@@ -9,7 +9,8 @@ data class Act(
     val arg: String = "",
     val arg2: String = "",
     val n: Int = -1,
-    val n2: Int = -1
+    val n2: Int = -1,
+    val app: String = ""
 )
 
 /** Разбор русской фразы на список действий (без интернета и без ИИ). */
@@ -39,7 +40,9 @@ object Parser {
 
     fun parse(text: String): List<Act> {
         val clean = text.replace('ё', 'е').replace('Ё', 'Е').replace('\n', ',').trim()
-        val stripped = stripWake(clean)
+        val stripped = presplit(stripWake(clean))
+        val rem = Regex("^запомни[,:]?\\s+что\\s+(.+)$", I).find(stripped)
+        if (rem != null) return listOf(Act("REMEMBER", rem.groupValues[1].trim()))
         val parts = stripped.split(splitRe).map { it.trim() }.filter { it.isNotEmpty() }
         val list = ArrayList<Act>()
         for (p in parts) list.add(one(p))
@@ -47,9 +50,30 @@ object Parser {
         return list
     }
 
+    private val openThen = Regex(
+        "((?:^|,\\s*)(?:открой|запусти|зайди в)\\s+(?:приложение\\s+)?[a-zа-я0-9.]+)\\s+(?=(?:открой|отправь|напиши|скинь|кинь|выбери|нажми|найди|позвони|прокрути)\\s)",
+        I
+    )
+
+    /** «открой вк отправь …» -> «открой вк, отправь …» */
+    private fun presplit(s: String): String {
+        var t = s
+        for (k in 0 until 3) {
+            val n = openThen.replace(t) { it.groupValues[1] + ", " }
+            if (n == t) break
+            t = n
+        }
+        return t
+    }
+
+    private val ORD = mapOf(
+        "перв" to 1, "втор" to 2, "трет" to 3, "четверт" to 4, "пят" to 5, "шест" to 6, "седьм" to 7, "восьм" to 8
+    )
+    private val MSGAPP = "вк|вконтакте|телеграм|телеграмм|телега|телеге|ватсап|вацап|вотсап|вайбер|смс|sms|дискорд|аюграм|макс|сигнал|инстаграм"
+
     private fun stripWake(s: String): String {
         var t = s.replace(
-            Regex("^(?:эй\\s+|привет\\s+|слушай\\s+|ну\\s+)?(?:кортекс|абобыч|абобич|абобик)[,.!\\s]*", I), ""
+            Regex("^(?:эй\\s+|привет\\s+|слушай\\s+|ну\\s+)?(?:кортекс|абобыч|абобич|абобик|абобус|абобас)[,.!\\s]*", I), ""
         )
         t = t.replace(Regex("\\s*пожалуйста\\s*", I), " ")
         return t.trim()
@@ -297,6 +321,33 @@ object Parser {
 
         if (Regex("^(?:сделай фото|сфотографируй|сделай снимок|сними фото)").containsMatchIn(l)) return Act("OPEN", "камера")
 
+        // Чаты и отправка: работает вместе с «открой вк, открой чат, выбери первый чат, напиши привет»
+        val pick = Regex(
+            "^(?:выбери|открой|нажми на|нажми|зайди в|перейди в|тапни на)\\s+(?:самый\\s+)?(перв[а-я]*|втор[а-я]*|трет[а-я]*|четверт[а-я]*|пят[а-я]*|шест[а-я]*|седьм[а-я]*|восьм[а-я]*|\\d+)(?:-?[а-я]{1,2})?\\s+(?:чат|диалог|контакт|результат|переписк|сообщени|человек|строк|вариант)[а-я]*$", I
+        ).find(seg)
+        if (pick != null) {
+            val w = pick.groupValues[1].lowercase()
+            val num = w.toIntOrNull() ?: ORD.entries.firstOrNull { w.startsWith(it.key) }?.value ?: 1
+            return Act("OPEN_CHAT", "", "", num)
+        }
+        if (Regex("^(?:открой|зайди в|перейди в|покажи)\\s+(?:список\\s+)?(?:чат|чаты|диалоги|сообщения|переписки)$", I).containsMatchIn(seg)) {
+            return Act("WAIT")
+        }
+        if (Regex("^(?:нажми\\s+)?(?:кнопку\\s+)?(?:отправь|отправить|отправляй)(?:\\s+(?:это|его|сообщение|уже))?$", I).containsMatchIn(seg) ||
+            Regex("^(?:нажми\\s+)?(?:на\\s+)?(?:кнопку\\s+)?отправить$", I).containsMatchIn(seg)
+        ) return Act("SEND")
+
+        val inApp = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:сообщение\\s+)?(?:в|во|через|по)\\s+(" + MSGAPP + ")\\s+(.+)$", I).find(seg)
+        if (inApp != null) return Act("MSG", inApp.groupValues[2].trim(), "", -1, -1, inApp.groupValues[1].trim())
+        val inApp2 = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:сообщение\\s+)?(.+?)\\s+(?:в|во|через|по)\\s+(" + MSGAPP + ")\\s+(.+)$", I).find(seg)
+        if (inApp2 != null) {
+            return Act("MSG", inApp2.groupValues[1].trim() + " " + inApp2.groupValues[3].trim(), "", -1, -1, inApp2.groupValues[2].trim())
+        }
+
+        if (Regex("^(?:запомни|запомни,)\\s+(?:что\\s+|:\\s*)?(?:я |мо[йяеё][а-я]* |меня |мой |моя |моё |у меня )").containsMatchIn(l)) {
+            return Act("REMEMBER", seg.replace(Regex("^запомни[,:]?\\s*(?:что\\s+)?", I), "").trim())
+        }
+
         // Нажать на что-то по тексту
         val click = Regex("^(?:нажми|кликни|тапни|ткни|выбери)(?:\\s+(?:на|в))?\\s+(.+)$", I).find(seg)
         if (click != null) return Act("CLICK", click.groupValues[1].trim())
@@ -310,10 +361,11 @@ object Parser {
         if (call != null) return Act("CALL", call.groupValues[1].trim())
 
         // Написать сообщение
-        val sms = Regex("^(?:напиши|отправь|скинь)\\s+(?:сообщение\\s+|смс\\s+)?(\\S+)\\s*(.*)$", I).find(seg)
+        val sms = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:сообщение\\s+|смс\\s+)?(.+)$", I).find(seg)
         if (sms != null) {
-            val body = sms.groupValues[2].replace(Regex("^(?:что|:)\\s*", I), "").trim()
-            return Act("SMS", sms.groupValues[1].trim(), body)
+            val isSms = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:смс|sms)\\s", I).containsMatchIn(seg)
+            val rest = sms.groupValues[1].replace(Regex("^(?:смс|sms)\\s+", I), "").trim()
+            return Act(if (isSms) "SMS" else "MSG", rest)
         }
 
         // Открыть сайт

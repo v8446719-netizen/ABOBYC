@@ -305,35 +305,33 @@ object Exec {
                 return Res(true, "Набираю: " + c.first + " (выдайте разрешение на звонки в профиле, чтобы я звонил сам)")
             }
 
-            "SMS" -> {
-                // Имя контакта может состоять из нескольких слов: ищем самое длинное точное совпадение
-                val words = (a.arg + " " + a.arg2).trim().split(Regex("\\s+"))
+            "SMS", "MSG" -> {
+                // Имя может быть из нескольких слов, поэтому делим по контактам и псевдонимам
+                val words = (a.arg + " " + a.arg2).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                var who = a.arg
                 var body = a.arg2
-                var c: Pair<String, String>? = null
-                for (k in minOf(7, words.size) downTo 2) {
-                    val name = words.take(k).joinToString("")
-                    val found = findContact(ctx, words.take(k).joinToString(" "))
-                    if (found != null && found.first.replace(" ", "").equals(name, true)) {
-                        c = found
-                        body = words.drop(k).joinToString(" ")
-                        break
+                if (a.kind == "SMS" || body.isBlank() || Contacts.find(ctx, who) == null) {
+                    val sp = Contacts.split(ctx, words)
+                    who = sp.who
+                    body = sp.rest
+                }
+                if (a.kind == "MSG" && a.app.isBlank() && words.isNotEmpty()) {
+                    val sp0 = Contacts.split(ctx, words)
+                    val acc0 = AbobycAccess.inst
+                    if (sp0.hit == null && acc0 != null) {
+                        val fg = acc0.foreground()
+                        if (fg.isNotEmpty() && fg != ctx.packageName && acc0.firstEditable() != null) {
+                            val msg = words.joinToString(" ")
+                            if (acc0.typeInOtherApp(msg)) {
+                                acc0.settle(500L)
+                                val sent = acc0.pressSend()
+                                return Res(true, if (sent) "Написал и отправил: «" + msg + "»" else "Ввёл «" + msg + "». Скажите «отправь»")
+                            }
+                        }
                     }
                 }
-                if (c == null) c = findContact(ctx, a.arg)
-                // Открыт чужой чат: «напиши привет» вводится в поле сообщения
-                if (c == null || a.arg2.isBlank()) {
-                    val msg = words.joinToString(" ")
-                    if (AbobycAccess.inst?.typeInOtherApp(msg) == true) {
-                        return Res(true, "Ввёл «" + msg + "». Скажите «нажми отправить»")
-                    }
-                }
-                if (c == null) {
-                    return Res(false, "Не нашёл контакт «" + a.arg + "» (проверьте доступ к контактам)")
-                }
-                val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(c.second)))
-                i.putExtra("sms_body", body)
-                start(ctx, i)
-                return Res(true, "Сообщение для «" + c.first + "» готово: нажмите «Отправить»")
+                val appName = if (a.kind == "SMS") "смс" else a.app
+                return Messenger.send(ctx, Prefs(ctx), appName, who, body) { }
             }
 
             "SEARCH" -> {
@@ -411,6 +409,32 @@ object Exec {
 
             "OPEN" -> return openApp(ctx, a.arg)
 
+            "WAIT" -> return Res(true, "")
+
+            "REMEMBER" -> {
+                val p = Prefs(ctx)
+                if (!p.memoryOn) return Res(false, "Память выключена (Профиль → Память)")
+                val l = p.memory()
+                if (!l.contains(a.arg)) l.add(a.arg)
+                p.saveMemory(l)
+                return Res(true, "Запомнил: " + a.arg)
+            }
+
+            "PICK" -> {
+                val acc = AbobycAccess.inst ?: return needAccess(ctx)
+                return if (acc.clickNth(maxOf(1, a.n))) Res(true, "Выбрал №" + maxOf(1, a.n)) else Res(false, "Не нашёл в списке элемент №" + a.n)
+            }
+
+            "SEND" -> {
+                val acc = AbobycAccess.inst ?: return needAccess(ctx)
+                return if (acc.pressSend()) Res(true, "Отправил") else Res(false, "Не нашёл кнопку отправки")
+            }
+
+            "OPEN_CHAT" -> {
+                val acc = AbobycAccess.inst ?: return needAccess(ctx)
+                return if (acc.clickNth(maxOf(1, a.n))) Res(true, "Открыл чат №" + maxOf(1, a.n)) else Res(false, "Не нашёл чат")
+            }
+
             else -> return Res(false, "Не понял: «" + a.arg + "». Скажите «что ты умеешь» — покажу примеры")
         }
     }
@@ -465,7 +489,6 @@ object Exec {
     private fun openApp(ctx: Context, name: String): Res {
         val n = name.lowercase(RU).replace('ё', 'е').trim()
             .replace(Regex("^яндекс[ .]*музык\\S*$"), "я.музыка")
-            .replace(Regex("^а[ юй]*[ -]?грам\\S*$"), "ayugram")
             .replace(Regex("^(?:хаб|хап|хапп|хэпп|хепп)$"), "happ")
         if (n == "камера" || n == "камеру") {
             start(ctx, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
@@ -475,14 +498,44 @@ object Exec {
             start(ctx, Intent(Settings.ACTION_SETTINGS))
             return Res(true, "Открыл настройки")
         }
+        val f = findApp(ctx, n) ?: return Res(false, "Не нашёл приложение «$name»")
+        val li = ctx.packageManager.getLaunchIntentForPackage(f.second) ?: return Res(false, "Не могу запустить «" + f.first + "»")
+        start(ctx, li)
+        Messenger.remember(f.second)
+        return Res(true, "Открыл " + f.first)
+    }
+
+    /** Ищет контакт по имени (с падежами, псевдонимами). Возвращает (имя, номер). */
+    private fun findContact(ctx: Context, who: String): Pair<String, String>? {
+        val h = Contacts.find(ctx, who) ?: return null
+        return Pair(h.name, h.number)
+    }
+
+    private val messengerWords = listOf(
+        "telegram", "whatsapp", "vkontakte", "com.vkontakte", "viber", "ayugram", "nekogram", "messenger",
+        "instagram", "discord", "signal", "max.", "ru.oneme", "icq", "skype", "imo", "line", "wechat", "kate", "vk.", "mms", "messaging"
+    )
+
+    fun isMessenger(pkg: String): Boolean {
+        val p = pkg.lowercase(Locale.US)
+        return messengerWords.any { p.contains(it) }
+    }
+
+    fun labelOf(ctx: Context, pkg: String): String {
+        return apps(ctx).firstOrNull { it.pkg == pkg }?.label ?: pkg
+    }
+
+    /** (название, пакет) по произнесённому названию приложения. */
+    fun findApp(ctx: Context, name: String): Pair<String, String>? {
+        val n = name.lowercase(RU).replace('ё', 'е').trim()
+            .replace(Regex("^а[ юй]*[ -]?грам\\S*$"), "ayugram")
         val keys = ArrayList<String>()
         keys.add(n)
         val al = aliases[n]
         if (al != null) keys.addAll(al)
-        val list = apps(ctx)
         var best: AppInfo? = null
         var bestScore = 0
-        for (app in list) {
+        for (app in apps(ctx)) {
             var score = 0
             for (k in keys) {
                 score = maxOf(score, Fuzzy.score(k, app.label))
@@ -494,43 +547,7 @@ object Exec {
             }
         }
         val b = best
-        if (b == null || bestScore < 50) return Res(false, "Не нашёл приложение «$name»")
-        val li = ctx.packageManager.getLaunchIntentForPackage(b.pkg) ?: return Res(false, "Не могу запустить «" + b.label + "»")
-        start(ctx, li)
-        return Res(true, "Открыл " + b.label)
-    }
-
-    /** Ищет контакт по имени (с падежами и русской/латинской записью). Возвращает (имя, номер). */
-    private fun findContact(ctx: Context, who: String): Pair<String, String>? {
-        val w = who.trim()
-        if (Regex("^[+\\d][\\d\\s\\-()]{3,}$").matches(w)) return Pair(w, w.replace(Regex("[^+\\d]"), ""))
-        if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
-        val c = ctx.contentResolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER
-            ),
-            null, null, null
-        ) ?: return null
-        var bestName = ""
-        var bestNum = ""
-        var bestScore = 0
-        try {
-            while (c.moveToNext()) {
-                val nm = c.getString(0) ?: continue
-                val num = c.getString(1) ?: continue
-                val sc = Fuzzy.scoreStem(w, nm)
-                if (sc > bestScore) {
-                    bestScore = sc
-                    bestName = nm
-                    bestNum = num
-                }
-            }
-        } finally {
-            c.close()
-        }
-        return if (bestScore >= 50) Pair(bestName, bestNum) else null
+        return if (b == null || bestScore < 50) null else Pair(b.label, b.pkg)
     }
 
     fun helpText(): String {
@@ -542,6 +559,10 @@ object Exec {
             "• напомни через 10 минут позвонить маме\n" +
             "• открой Telegram / открой камеру\n" +
             "• позвони маме / напиши маме привет\n" +
+            "• открой вк, отправь сообщение подруге привет (так же Telegram, WhatsApp, СМС)\n" +
+            "• открой вк, выбери первый чат и напиши привет\n" +
+            "• что на экране / реши задачу на экране / дай ответ\n" +
+            "• запомни, что мою подругу зовут …\n" +
             "• найди в гугле погода на завтра\n" +
             "• следующий трек / пауза\n" +
             "• домой / назад / недавние / скриншот\n" +

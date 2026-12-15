@@ -4,12 +4,23 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
-/** Распознавание речи (бесплатный системный сервис Google). */
+/**
+ * Распознавание речи с «умным слухом».
+ *
+ * Системный распознаватель сам заканчивает запись после любого услышанного слова, поэтому раньше
+ * достаточно было фоновой фразы, чтобы всё выключилось. Теперь сессия живёт, пока не истечёт время:
+ * если пришёл шум, далёкий голос или слово с низкой уверенностью — запись молча перезапускается.
+ * Порог подстраивается под шум вокруг и под громкость вашего голоса.
+ */
 class Voice(private val ctx: Context, private val cb: Callback) {
 
     interface Callback {
@@ -18,78 +29,186 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         fun onResult(t: String)
         fun onError(msg: String)
         fun onLevel(db: Float) {}
+        fun onIgnored(reason: String) {}
     }
 
+    private val app = ctx.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val prefs = Prefs(app)
+    private val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
     private var sr: SpeechRecognizer? = null
+    private var active = false
+    private var wakeMode = false
+    private var announced = false
+    private var deadline = 0L
+    private var gen = 0
+    private var muted = false
 
-    // Шумоподавление: считаем, насколько громко и долго звучал голос
+    // состояние одной попытки
+    private var frames = 0
+    private var floor = 0f
     private var peak = -100f
-    private var loud = 0
-    private var level = 1
+    private var loudFrames = 0
+    private var level = 2
 
-    fun start() {
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+    val isActive: Boolean get() = active
+
+    private val margin = floatArrayOf(0f, 1.4f, 2.4f, 3.4f, 4.4f)
+    private val needFrames = intArrayOf(0, 2, 3, 5, 7)
+    private val needConf = floatArrayOf(0f, 0f, 0.30f, 0.45f, 0.60f)
+
+    /** Начать слушать. seconds — сколько ждать команду; в режиме вызова (wake) время не ограничено. */
+    fun start(wake: Boolean = false, seconds: Int = -1) {
+        if (!SpeechRecognizer.isRecognitionAvailable(app)) {
             cb.onError("Распознавание речи недоступно: включите приложение Google")
             return
         }
-        if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             cb.onError("Нет разрешения на микрофон")
             return
         }
+        stopRecognizer()
+        active = true
+        wakeMode = wake
+        announced = false
+        level = prefs.noise.coerceIn(0, 4)
+        val sec = if (seconds > 0) seconds else prefs.listenSeconds.coerceIn(4, 30)
+        deadline = if (wake) Long.MAX_VALUE else System.currentTimeMillis() + sec * 1000L
+        begin()
+    }
+
+    /** Остановить по просьбе пользователя и сообщить об этом. */
+    fun stop() {
+        val was = active
         release()
-        level = Prefs(ctx).noise
+        if (was) cb.onState(false)
+    }
+
+    /** Остановить без колбэков (закрытие экрана или службы). */
+    fun release() {
+        active = false
+        gen++
+        main.removeCallbacksAndMessages(null)
+        stopRecognizer()
+        unmute()
+    }
+
+    private fun stopRecognizer() {
+        val r = sr
+        sr = null
+        if (r != null) {
+            try {
+                r.setRecognitionListener(null)
+                r.cancel()
+                r.destroy()
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    private fun mute() {
+        if (!prefs.muteBeeps || muted) return
+        try {
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+            muted = true
+            main.postDelayed({ unmute() }, 700L)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun unmute() {
+        if (!muted) return
+        muted = false
+        try {
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun begin() {
+        if (!active) return
+        stopRecognizer()
+        frames = 0
+        floor = 0f
         peak = -100f
-        loud = 0
-        val r = SpeechRecognizer.createSpeechRecognizer(ctx)
+        loudFrames = 0
+        val myGen = ++gen
+        mute()
+        val r: SpeechRecognizer = try {
+            if (Build.VERSION.SDK_INT >= 31 && prefs.onDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(app)
+            }
+        } catch (e: Exception) {
+            active = false
+            cb.onState(false)
+            cb.onError("Не удалось запустить распознавание")
+            return
+        }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
-                cb.onState(true)
+                if (myGen != gen) return
+                if (!announced) {
+                    announced = true
+                    cb.onState(true)
+                }
             }
 
             override fun onBeginningOfSpeech() {}
+
             override fun onRmsChanged(rmsdB: Float) {
+                if (myGen != gen) return
+                frames++
+                // Фон: быстро опускаем вниз, медленно поднимаем вверх
+                floor = if (frames <= 5) {
+                    (floor * (frames - 1) + rmsdB) / frames
+                } else if (rmsdB < floor) {
+                    floor + (rmsdB - floor) * 0.25f
+                } else {
+                    floor + (rmsdB - floor) * 0.01f
+                }
                 if (rmsdB > peak) peak = rmsdB
-                if (rmsdB > (if (level >= 2) 4.5f else 3f)) loud++
+                if (frames > 5 && rmsdB > floor + margin[level.coerceIn(0, 4)] + 1.2f) loudFrames++
                 cb.onLevel(rmsdB)
             }
+
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
 
             override fun onError(error: Int) {
-                cb.onState(false)
-                val m = when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не расслышал, повторите"
-                    11 -> "Служба речи отключилась, нажмите ещё раз"
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон"
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Нет сети для распознавания речи"
-                    else -> "Ошибка распознавания ($error)"
-                }
-                cb.onError(m)
+                if (myGen != gen || !active) return
+                handleError(error)
             }
 
             override fun onResults(results: Bundle?) {
-                cb.onState(false)
+                if (myGen != gen || !active) return
                 val l = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val t = if (l != null && l.isNotEmpty()) l[0] else ""
-                if (t.isNotBlank() && level > 0) {
-                    val conf = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-                    val c = if (conf != null && conf.isNotEmpty()) conf[0] else -1f
-                    val minPeak = if (level >= 2) 6.5f else 4f
-                    val minLoud = if (level >= 2) 4 else 2
-                    val minConf = if (level >= 2) 0.6f else 0.4f
-                    val tooQuiet = peak < minPeak || loud < minLoud
-                    val unsure = c in 0f..1f && c < minConf
-                    if (tooQuiet || unsure) {
-                        cb.onError("Не расслышал: фоновый шум проигнорирован")
-                        return
-                    }
+                val conf = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                val c = if (conf != null && conf.isNotEmpty()) conf[0] else -1f
+                val why = if (wakeMode) (if (t.isBlank()) "пусто" else null) else judge(t, c)
+                if (why != null) {
+                    Log.add("слух: пропустил «" + t + "» (" + why + ")")
+                    cb.onIgnored(why)
+                    retryOrFinish()
+                    return
                 }
+                learn(c)
+                active = false
+                unmute()
+                cb.onState(false)
                 cb.onResult(t)
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
+                if (myGen != gen) return
                 val l = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (l != null && l.isNotEmpty()) cb.onPartial(l[0])
+                if (l != null && l.isNotEmpty() && l[0].isNotBlank()) {
+                    if (level >= 3 && loudFrames < 2) return
+                    cb.onPartial(l[0])
+                }
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -98,29 +217,81 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
+        if (prefs.onDevice) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        val sil = prefs.endSilenceMs.coerceIn(700, 3000).toLong()
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, sil)
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, (sil * 0.8f).toLong())
         sr = r
-        r.startListening(i)
-    }
-
-    /** Остановить и сообщить об этом. */
-    fun stop() {
-        release()
-        cb.onState(false)
-    }
-
-    /** Остановить без колбэков (при закрытии экрана или службы). */
-    fun release() {
-        val r = sr
-        sr = null
-        if (r != null) {
-            try {
-                r.cancel()
-                r.destroy()
-            } catch (e: Exception) {
-            }
+        try {
+            r.startListening(i)
+        } catch (e: Exception) {
+            active = false
+            cb.onState(false)
+            cb.onError("Не удалось начать запись")
         }
+    }
+
+    /** Решает, настоящая ли это команда, а не фон. Возвращает причину отказа или null. */
+    private fun judge(t: String, conf: Float): String? {
+        if (t.isBlank()) return "пусто"
+        if (level <= 0) return null
+        val lv = level.coerceIn(0, 4)
+        val words = t.trim().split(Regex("\\s+")).size
+        if (loudFrames < needFrames[lv]) return "тихо или коротко"
+        if (peak - floor < margin[lv]) return "голос не выше фона"
+        val vp = prefs.voicePeak
+        if (lv >= 3 && vp > 3f) {
+            val min = if (lv == 4) vp * 0.72f else vp * 0.6f
+            if (peak < min) return "далёкий голос"
+        }
+        if (conf in 0f..1f && conf < needConf[lv] && words <= 3) return "низкая уверенность"
+        if (lv >= 3 && words == 1 && t.length < 4 && conf < 0.85f) return "случайный звук"
+        return null
+    }
+
+    private fun learn(conf: Float) {
+        if (conf in 0f..1f && conf < 0.5f) return
+        if (peak < 3f) return
+        val old = prefs.voicePeak
+        prefs.voicePeak = if (old <= 0f) peak else old * 0.85f + peak * 0.15f
+    }
+
+    private fun retryOrFinish() {
+        if (!active) return
+        if (wakeMode || System.currentTimeMillis() < deadline) {
+            main.postDelayed({ begin() }, 140L)
+        } else {
+            active = false
+            unmute()
+            cb.onState(false)
+            cb.onError("Не расслышал, повторите")
+        }
+    }
+
+    private fun handleError(error: Int) {
+        when (error) {
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> retryOrFinish()
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT, 11 -> {
+                if (wakeMode || System.currentTimeMillis() < deadline) {
+                    main.postDelayed({ begin() }, 450L)
+                } else {
+                    fail("Служба речи занята, нажмите ещё раз")
+                }
+            }
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail("Нет разрешения на микрофон")
+            12, 13 -> fail("Русский язык для распознавания недоступен: обновите приложение Google")
+            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
+                fail("Нет сети для распознавания речи. Включите офлайн-распознавание в настройках")
+            else -> fail("Ошибка распознавания ($error)")
+        }
+    }
+
+    private fun fail(msg: String) {
+        active = false
+        unmute()
+        cb.onState(false)
+        cb.onError(msg)
     }
 }
