@@ -341,7 +341,8 @@ fun Context.row(icon: String?, title: String, sub: String?, trailing: View?, onC
     cl.leftMargin = if (icon != null) dp(14) else dp(4)
     r.addView(col, cl)
     if (trailing != null) {
-        val tl = LinearLayout.LayoutParams(WRAP, WRAP)
+        val lp = trailing.layoutParams
+        val tl = if (lp != null && lp.width > 0 && lp.height > 0) LinearLayout.LayoutParams(lp.width, lp.height) else LinearLayout.LayoutParams(WRAP, WRAP)
         tl.leftMargin = dp(10)
         r.addView(trailing, tl)
     }

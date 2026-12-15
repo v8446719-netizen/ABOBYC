@@ -296,6 +296,11 @@ class IconView(ctx: Context, var iconName: String, var tint: Int = C.TEXT, priva
         invalidate()
     }
 
+    override fun onMeasure(w: Int, h: Int) {
+        val d = (resources.displayMetrics.density * 24f).toInt()
+        setMeasuredDimension(resolveSize(d, w), resolveSize(d, h))
+    }
+
     override fun onDraw(c: Canvas) {
         val k = minOf(width, height) / 24f
         c.save()
@@ -313,24 +318,33 @@ class IconView(ctx: Context, var iconName: String, var tint: Int = C.TEXT, priva
     }
 }
 
-/** Фирменный знак ABOBYC: открытое кольцо и точка. Цвет задаётся снаружи. */
+/** Фирменный знак ABOBYC: капсула-«островок» с волной голоса внутри. Цвет задаётся снаружи. */
 class LogoView(ctx: Context, var color: Int = C.TEXT) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val f = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onMeasure(w: Int, h: Int) {
+        val d = (resources.displayMetrics.density * 44f).toInt()
+        setMeasuredDimension(resolveSize(d, w), resolveSize(d, h))
+    }
 
     override fun onDraw(c: Canvas) {
         val s = minOf(width, height).toFloat()
         val cx = width / 2f
         val cy = height / 2f
-        val r = s * 0.34f
         p.style = Paint.Style.STROKE
         p.strokeCap = Paint.Cap.ROUND
-        p.strokeWidth = s * 0.11f
         p.color = color
-        c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -50f, 280f, false, p)
-        f.style = Paint.Style.FILL
-        f.color = color
-        c.drawCircle(cx + r * 0.12f, cy + r * 0.02f, s * 0.07f, f)
-        c.drawCircle(cx + r * 0.95f, cy - r * 0.72f, s * 0.045f, f)
+        // капсула
+        p.strokeWidth = s * 0.07f
+        val hw = s * 0.40f
+        val hh = s * 0.22f
+        c.drawRoundRect(RectF(cx - hw, cy - hh, cx + hw, cy + hh), hh, hh, p)
+        // волна голоса
+        p.strokeWidth = s * 0.06f
+        val xs = floatArrayOf(-0.20f, -0.10f, 0f, 0.10f, 0.20f)
+        val hs = floatArrayOf(0.04f, 0.09f, 0.13f, 0.09f, 0.04f)
+        for (i in xs.indices) {
+            c.drawLine(cx + s * xs[i], cy - s * hs[i], cx + s * xs[i], cy + s * hs[i], p)
+        }
     }
 }
