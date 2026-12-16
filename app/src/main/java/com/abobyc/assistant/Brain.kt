@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 object Brain {
     private val main = Handler(Looper.getMainLooper())
     private val slow = setOf("OPEN", "SETTING", "URL", "SEARCH", "CALL", "NAV", "ALARMS_UI", "MAPS", "MAPSEARCH", "PLAY", "OPEN_CHAT", "PICK", "CLICK")
-    private val phoneKinds = setOf("TORCH", "ALARM", "TIMER", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET", "VOL_DELTA", "SETTING", "DND", "MEDIA", "CALL", "SMS", "OPEN", "MSG")
+    private val phoneKinds = setOf("TORCH", "ALARM", "TIMER", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET", "VOL_DELTA", "SETTING", "DND", "MEDIA", "CALL", "SMS", "OPEN", "MSG", "MSG_DRAFT")
     private val screenKinds = setOf("CLICK", "TYPE", "SCROLL", "PICK", "SEND", "OPEN_CHAT", "NAV")
     private val toggles = setOf("TORCH", "DND", "SETTING")
 
@@ -31,6 +31,51 @@ object Brain {
     fun cancel() {
         stopFlag = true
         Agent.cancel = true
+        Ai.abort = true
+    }
+
+    /**
+     * Запускает задачу в фоне. Если 2 минуты нет ни результата, ни промежуточных слов,
+     * ожидание прерывается и помощник снова свободен («Думаю…» больше не зависает).
+     */
+    private fun launch(say: (String) -> Unit, done: (String) -> Unit, job: ((String) -> Unit) -> String) {
+        busy = true
+        stopFlag = false
+        Ai.abort = false
+        val fin = java.util.concurrent.atomic.AtomicBoolean(false)
+        val wd = object : Runnable {
+            override fun run() {
+                if (fin.compareAndSet(false, true)) {
+                    stopFlag = true
+                    Agent.cancel = true
+                    Ai.abort = true
+                    busy = false
+                    done("⚠ Слишком долго нет ответа. Попробуйте ещё раз, а для стабильной работы добавьте бесплатный ключ ИИ: Профиль → Настройки → ИИ.")
+                }
+            }
+        }
+        main.postDelayed(wd, 120000L)
+        Thread {
+            val out = try {
+                job { s ->
+                    main.post {
+                        main.removeCallbacks(wd)
+                        if (!fin.get()) main.postDelayed(wd, 120000L)
+                        say(s)
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.add("brain: " + e.toString())
+                "⚠ Ошибка: " + (e.message ?: e.javaClass.simpleName)
+            }
+            if (fin.compareAndSet(false, true)) {
+                busy = false
+                main.post {
+                    main.removeCallbacks(wd)
+                    done(out)
+                }
+            }
+        }.start()
     }
 
     private fun resolve(a: Act): Act {
@@ -45,18 +90,8 @@ object Brain {
             done("Ещё выполняю предыдущую команду. Скажите «стоп», чтобы остановить.")
             return
         }
-        busy = true
-        stopFlag = false
-        Thread {
-            val out = try {
-                work(ctx.applicationContext, prefs, raw, history) { s -> main.post { say(s) } }
-            } catch (e: Throwable) {
-                Log.add("brain: " + e.toString())
-                "⚠ Ошибка: " + (e.message ?: e.javaClass.simpleName)
-            }
-            busy = false
-            main.post { done(out) }
-        }.start()
+        val app = ctx.applicationContext
+        launch(say, done) { sy -> work(app, prefs, raw, history, sy) }
     }
 
     /** Вложение (фото, PDF, файл): ответить по нему или изменить фото. */
@@ -68,19 +103,8 @@ object Brain {
             done("Ещё выполняю предыдущую команду. Скажите «стоп», чтобы остановить.")
             return
         }
-        busy = true
-        stopFlag = false
         val app = ctx.applicationContext
-        Thread {
-            val out = try {
-                workAttach(app, prefs, text, item, mode, history) { s -> main.post { say(s) } }
-            } catch (e: Throwable) {
-                Log.add("brain attach: " + e.toString())
-                "⚠ Ошибка: " + (e.message ?: e.javaClass.simpleName)
-            }
-            busy = false
-            main.post { done(out) }
-        }.start()
+        launch(say, done) { sy -> workAttach(app, prefs, text, item, mode, history, sy) }
     }
 
     private fun workAttach(
@@ -118,7 +142,7 @@ object Brain {
         if (prompt.isBlank()) return "Что нарисовать? Например: «нарисуй рыжего кота в космосе»."
         val r = Imgs.generate(ctx, prefs, prompt, say) { stopFlag }
         val p = r.first ?: return "⚠ " + (r.second ?: "Не получилось нарисовать")
-        return Imgs.marker(p) + "\n" + prompt
+        return Imgs.marker(p)
     }
 
     private fun work(ctx: Context, prefs: Prefs, raw: String, history: List<Msg>, say: (String) -> Unit): String {
@@ -151,7 +175,7 @@ object Brain {
         return runList(ctx, prefs, acts.filter { it.kind != "UNKNOWN" }, "", say)
     }
 
-    private val uiKinds = setOf("MSG", "SMS", "CLICK", "TYPE", "SEARCH", "PLAY")
+    private val uiKinds = setOf("MSG", "MSG_DRAFT", "SMS", "CLICK", "TYPE", "SEARCH", "PLAY")
     private val fillerWords = Regex("(^|\\s)(человек[а-я]*|пользовател[а-я]*|юзер[а-я]*|контакт[а-я]*|собеседник[а-я]*)(\\s|$)|@", RegexOption.IGNORE_CASE)
 
     /** Когда обычный разбор может ошибиться и лучше спросить ИИ. */
@@ -159,7 +183,7 @@ object Brain {
         if (acts.any { it.kind == "OPEN_CHAT" || it.kind == "PICK" || it.kind == "SEND" || it.kind == "AGENT" }) return false
         if (acts.size >= 2 && acts.any { uiKinds.contains(it.kind) }) return true
         for (a in acts) {
-            if ((a.kind == "MSG" || a.kind == "SMS") && fillerWords.containsMatchIn(a.arg + " " + a.arg2)) return true
+            if ((a.kind == "MSG" || a.kind == "MSG_DRAFT" || a.kind == "SMS") && fillerWords.containsMatchIn(a.arg + " " + a.arg2)) return true
         }
         return false
     }
@@ -252,7 +276,7 @@ object Brain {
             val r = Exec.run(ctx, a)
             if (r.ok && toggles.contains(a.kind)) lastAct = a
             if (r.msg.isNotEmpty()) out.add((if (r.ok) "✓ " else "✗ ") + r.msg)
-            if (!r.ok && (a.kind == "OPEN" || a.kind == "MSG" || a.kind == "SMS" || a.kind == "OPEN_CHAT" || a.kind == "PICK")) {
+            if (!r.ok && (a.kind == "OPEN" || a.kind == "MSG" || a.kind == "MSG_DRAFT" || a.kind == "SMS" || a.kind == "OPEN_CHAT" || a.kind == "PICK")) {
                 // цепочка зависит от этого шага: дальше идти нельзя
                 if (!isLast) out.add("✗ Остальные шаги пропущены")
                 break

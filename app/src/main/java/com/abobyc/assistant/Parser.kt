@@ -50,6 +50,31 @@ object Parser {
 
     private fun noFiller(s: String): String = s.replace(fillerRe, "").trim()
 
+    private val noSendRe = Regex("[,\\s]*(?:(?<![а-яa-z0-9])и\\s+)?(?:(?<![а-яa-z0-9])но\\s+)?(?:пока\\s+)?не\\s+(?:отправляй|отправлять|посылай|шли)(?:\\s+(?:его|это|пока|сообщение))*\\s*$", I)
+    private val bracketRe = Regex("[,\\s]*(?:(?<![а-яa-z0-9])и\\s+)?(?:скобк[ауи]|скобочк[ауи])(?:\\s+(?:поставь|добавь|в конце|в конец))*\\s*$", I)
+    private val smileRe = Regex("[,\\s]*(?:(?<![а-яa-z0-9])и\\s+)?(?:смайлик|смайл|улыбк[ауи])(?:\\s+(?:поставь|добавь|в конце|в конец))*\\s*$", I)
+    private val heartRe = Regex("[,\\s]*(?:(?<![а-яa-z0-9])и\\s+)?(?:сердечко|сердце)(?:\\s+(?:поставь|добавь|в конце|в конец))*\\s*$", I)
+    private val bangRe = Regex("[,\\s]*(?:(?<![а-яa-z0-9])и\\s+)?восклицательн[а-я]+\\s+знак(?:\\s+(?:поставь|добавь|в конце|в конец))*\\s*$", I)
+
+    /** Текст сообщения без служебных слов: («ночи скобку поставь и не отправляй») -> («ночи)», не отправлять). */
+    private fun dictation(s0: String): Pair<String, Boolean> {
+        var s = s0.trim()
+        var noSend = false
+        for (k in 0 until 4) {
+            val before = s
+            if (noSendRe.containsMatchIn(s)) {
+                s = noSendRe.replace(s, "")
+                noSend = true
+            }
+            if (bracketRe.containsMatchIn(s)) s = bracketRe.replace(s, "") + ")"
+            else if (smileRe.containsMatchIn(s)) s = smileRe.replace(s, "") + " :)"
+            else if (heartRe.containsMatchIn(s)) s = heartRe.replace(s, "") + " ❤️"
+            else if (bangRe.containsMatchIn(s)) s = bangRe.replace(s, "") + "!"
+            if (s == before) break
+        }
+        return Pair(s.trim(), noSend)
+    }
+
     fun parse(text: String): List<Act> {
         val clean = text.replace('ё', 'е').replace('Ё', 'Е').replace('\n', ',').trim()
         val stripped = presplit(stripWake(clean))
@@ -357,7 +382,7 @@ object Parser {
 
         // Чаты и отправка: работает вместе с «открой вк, открой чат, выбери первый чат, напиши привет»
         val pick = Regex(
-            "^(?:выбери|открой|нажми на|нажми|зайди в|перейди в|тапни на)\\s+(?:самый\\s+)?(перв[а-я]*|втор[а-я]*|трет[а-я]*|четверт[а-я]*|пят[а-я]*|шест[а-я]*|седьм[а-я]*|восьм[а-я]*|\\d+)(?:-?[а-я]{1,2})?\\s+(?:чат|диалог|контакт|результат|переписк|сообщени|человек|строк|вариант)[а-я]*$", I
+            "^(?:выбери|открой|нажми на|нажми|зайди в|перейди в|тапни на|включи|запусти|воспроизведи|смотри|поставь|покажи)\\s+(?:самый\\s+)?(перв[а-я]*|втор[а-я]*|трет[а-я]*|четверт[а-я]*|пят[а-я]*|шест[а-я]*|седьм[а-я]*|восьм[а-я]*|\\d+)(?:-?[а-я]{1,2})?\\s+(?:чат|диалог|контакт|результат|переписк|сообщени|человек|строк|вариант|видео|ролик|клип|трек|песн|публикац|пост|фото|канал|товар|объявлен|статью|новост|урок|стрим|рилс|истори)[а-я]*(?:\\s+(?:из поиска|в списке|сверху|в поиске))?$", I
         ).find(seg)
         if (pick != null) {
             val w = pick.groupValues[1].lowercase()
@@ -367,7 +392,7 @@ object Parser {
         if (Regex("^(?:открой|зайди в|перейди в|покажи)\\s+(?:список\\s+)?(?:чат|чаты|диалоги|сообщения|переписки)$", I).containsMatchIn(seg)) {
             return Act("WAIT")
         }
-        val chatNamed = Regex("^(?:открой|зайди в|перейди в|найди|выбери)\\s+(?:чат|диалог|переписку|беседу)\\s+(?:с\\s+|под названием\\s+|называется\\s+)?(.+)$", I).find(seg)
+        val chatNamed = Regex("^(?:открой|зайди в|перейди в|найди|выбери)\\s+(?:чат|диалог|переписку|беседу)\\s+(?:под названием\\s+|называется\\s+)?(.+)$", I).find(seg)
         if (chatNamed != null) {
             val nm = noFiller(chatNamed.groupValues[1]).trim()
             if (nm.startsWith("@")) return Act("AGENT", "Открой чат с пользователем «" + nm + "»: найди его через поиск в приложении и открой переписку")
@@ -378,10 +403,14 @@ object Parser {
         ) return Act("SEND")
 
         val inApp = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:сообщение\\s+)?(?:в|во|через|по)\\s+(" + MSGAPP + ")\\s+(.+)$", I).find(seg)
-        if (inApp != null) return Act("MSG", noFiller(inApp.groupValues[2]), "", -1, -1, inApp.groupValues[1].trim())
+        if (inApp != null) {
+            val d = dictation(noFiller(inApp.groupValues[2]))
+            return Act(if (d.second) "MSG_DRAFT" else "MSG", d.first, "", -1, -1, inApp.groupValues[1].trim())
+        }
         val inApp2 = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:сообщение\\s+)?(.+?)\\s+(?:в|во|через|по)\\s+(" + MSGAPP + ")\\s+(.+)$", I).find(seg)
         if (inApp2 != null) {
-            return Act("MSG", noFiller(inApp2.groupValues[1].trim() + " " + inApp2.groupValues[3].trim()), "", -1, -1, inApp2.groupValues[2].trim())
+            val d2 = dictation(noFiller(inApp2.groupValues[1].trim() + " " + inApp2.groupValues[3].trim()))
+            return Act(if (d2.second) "MSG_DRAFT" else "MSG", d2.first, "", -1, -1, inApp2.groupValues[2].trim())
         }
 
         if (Regex("^(?:запомни|запомни,)\\s+(?:что\\s+|:\\s*)?(?:я |мо[йяеё][а-я]* |меня |мой |моя |моё |у меня )").containsMatchIn(l)) {
@@ -405,7 +434,8 @@ object Parser {
         if (sms != null) {
             val isSms = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:смс|sms)\\s", I).containsMatchIn(seg)
             val rest = noFiller(sms.groupValues[1].replace(Regex("^(?:смс|sms)\\s+", I), "").trim())
-            return Act(if (isSms) "SMS" else "MSG", rest)
+            val d3 = dictation(rest)
+            return Act(if (isSms) "SMS" else if (d3.second) "MSG_DRAFT" else "MSG", d3.first)
         }
 
         // Открыть сайт

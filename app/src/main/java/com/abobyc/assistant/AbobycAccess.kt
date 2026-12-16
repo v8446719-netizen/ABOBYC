@@ -304,6 +304,18 @@ class AbobycAccess : AccessibilityService() {
         dispatchGesture(g, null, null)
     }
 
+    /** Долгое нажатие (выделить сообщение, открыть меню элемента). */
+    fun longClickNode(n: ANode): Boolean {
+        ripple(n.b.centerX().toFloat(), n.b.centerY().toFloat())
+        val a = clickableAncestor(n.info)
+        if (a != null && a.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true
+        val p = Path()
+        p.moveTo(n.b.centerX().toFloat(), n.b.centerY().toFloat())
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0L, 750L)).build()
+        dispatchGesture(g, null, null)
+        return true
+    }
+
     fun tap(x: Float, y: Float) {
         ripple(x, y)
         val p = Path()

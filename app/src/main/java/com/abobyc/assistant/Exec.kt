@@ -283,7 +283,10 @@ object Exec {
 
             "CLICK" -> {
                 val acc = AbobycAccess.inst ?: return needAccess(ctx)
-                return if (acc.clickText(a.arg)) Res(true, "Нажал «" + a.arg + "»") else Res(false, "Не нашёл на экране «" + a.arg + "»")
+                for (v in clickVariants(a.arg)) {
+                    if (acc.clickText(v)) return Res(true, "Нажал «" + a.arg + "»")
+                }
+                return Res(false, "Не нашёл на экране «" + a.arg + "»")
             }
 
             "TYPE" -> {
@@ -305,7 +308,7 @@ object Exec {
                 return Res(true, "Набираю: " + c.first + " (выдайте разрешение на звонки в профиле, чтобы я звонил сам)")
             }
 
-            "SMS", "MSG" -> {
+            "SMS", "MSG", "MSG_DRAFT" -> {
                 // Имя может быть из нескольких слов, поэтому делим по контактам и псевдонимам
                 val words = (a.arg + " " + a.arg2).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
                 var who = a.arg
@@ -315,7 +318,7 @@ object Exec {
                     who = sp.who
                     body = sp.rest
                 }
-                if (a.kind == "MSG" && a.app.isBlank() && words.isNotEmpty()) {
+                if ((a.kind == "MSG" || a.kind == "MSG_DRAFT") && a.app.isBlank() && words.isNotEmpty()) {
                     val sp0 = Contacts.split(ctx, words)
                     val acc0 = AbobycAccess.inst
                     if (sp0.hit == null && acc0 != null) {
@@ -323,6 +326,7 @@ object Exec {
                         if (fg.isNotEmpty() && fg != ctx.packageName && acc0.firstEditable() != null) {
                             val msg = words.joinToString(" ")
                             if (acc0.typeInOtherApp(msg)) {
+                                if (a.kind == "MSG_DRAFT") return Res(true, "Набрал «" + msg + "», не отправляю. Скажите «отправь», когда нужно")
                                 acc0.settle(500L)
                                 val sent = acc0.pressSend()
                                 return Res(true, if (sent) "Написал и отправил: «" + msg + "»" else "Ввёл «" + msg + "». Скажите «отправь»")
@@ -331,7 +335,7 @@ object Exec {
                     }
                 }
                 val appName = if (a.kind == "SMS") "смс" else a.app
-                return Messenger.send(ctx, Prefs(ctx), appName, who, body) { }
+                return Messenger.send(ctx, Prefs(ctx), appName, who, body, { }, a.kind != "MSG_DRAFT")
             }
 
             "SEARCH" -> {
@@ -437,6 +441,18 @@ object Exec {
 
             else -> return Res(false, "Не понял: «" + a.arg + "». Скажите «что ты умеешь» — покажу примеры")
         }
+    }
+
+    /** Варианты названия для поиска на экране: «50 на 50» = «50/50», без начального «с». */
+    private fun clickVariants(q0: String): List<String> {
+        val q = q0.trim()
+        val num = q.replace(Regex("(\\d+)\\s*(?:на|из|/)\\s*(\\d+)"), "$1/$2")
+        val out = LinkedHashSet<String>()
+        out.add(q)
+        out.add(num)
+        out.add(num.replace(Regex("^(?:с|со)\\s+"), ""))
+        out.add(q.replace(Regex("^(?:с|со)\\s+"), ""))
+        return out.filter { it.isNotBlank() }
     }
 
     private fun norm(s: String): String {

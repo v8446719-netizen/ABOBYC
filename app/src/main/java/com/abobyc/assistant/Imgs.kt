@@ -229,7 +229,7 @@ object Imgs {
         while (attempt < 2) {
             attempt++
             val r = try {
-                Net.getBytes(url, 110000)
+                Net.getBytes(url, 60000)
             } catch (e: Exception) {
                 return Pair(null, "Pollinations: нет связи")
             }
@@ -364,6 +364,7 @@ object Imgs {
             val r = pollImage(ctx, en, model, seed)
             if (r.first != null) return r
             err = r.second ?: ""
+            if (err.contains("нет связи")) break
         }
         say("Первый сервис занят, пробую запасной…")
         val h = horde(ctx, en, null, 512, 512, say, cancelled)

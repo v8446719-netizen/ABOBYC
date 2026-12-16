@@ -180,7 +180,9 @@ object Ai {
         sb.append("5) Если не уверен, как называется чат или контакт, или задача из нескольких шагов внутри приложения — AGENT с полной целью, например: «В ВК открой чат «С кем можно поговорить 50/50» и отправь «доброе утро»». ")
         sb.append("6) Составную команду («открой вк и напиши…») возвращай как несколько действий по порядку. ")
         sb.append("7) Если в конце сообщения есть блок [Экран…], выбирай названия и кнопки из него. ")
-        sb.append("8) Никогда не отвечай «не понял», если можно сделать разумное действие или переспросить одним коротким вопросом в reply.\n")
+        sb.append("8) Никогда не отвечай «не понял», если можно сделать разумное действие или переспросить одним коротким вопросом в reply. ")
+        sb.append("9) «Напиши X и не отправляй» — TYPE arg=X (только ввести текст в открытое поле, без SEND). «Скобку поставь» — добавь ) в конец текста, «смайлик» — :). ")
+        sb.append("10) Удалить сообщения или что-то выбрать долгим нажатием — AGENT с целью, например: «В открытом чате долгим нажатием выбери последнее сообщение, нажми Удалить и подтверди».\n")
         if (apps.isNotEmpty()) sb.append("Установленные приложения: ").append(apps.take(1800)).append("\n")
         sb.append("Для фактов и знаний отвечай сам в reply. Не придумывай kind вне списка.")
         return sb.toString()
@@ -213,6 +215,16 @@ object Ai {
 
     /** Сервисы, которые недавно отказали из-за очереди: их спрашиваем в последнюю очередь. */
     private val cool = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Остановить ожидание ответа (кнопка «стоп», долгое молчание сервиса). */
+    @Volatile
+    var abort = false
+
+    @Volatile
+    private var lastGood = ""
+
+    @Volatile
+    private var lastGoodAt = 0L
 
     private fun errText(r: HttpRes, p: Provider): String {
         return when (r.code) {
@@ -264,7 +276,13 @@ object Ai {
         }
         val l = if (needVision) out.filter { it.vision.isNotEmpty() || (it.id == "custom") } else out
         val now = System.currentTimeMillis()
-        return l.sortedBy { if ((cool[it.id] ?: 0L) > now) 1 else 0 }
+        val sorted = ArrayList(l.sortedBy { if ((cool[it.id] ?: 0L) > now) 1 else 0 })
+        val g = sorted.firstOrNull { it.id == lastGood }
+        if (g != null && now - lastGoodAt < 600000L && (cool[g.id] ?: 0L) <= now) {
+            sorted.remove(g)
+            sorted.add(0, g)
+        }
+        return sorted
     }
 
     private fun contentWithImage(text: String, image: String): JSONArray {
@@ -340,9 +358,10 @@ object Ai {
                 attempt++
                 val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.4).toString()
                 val r = try {
-                    Net.post(url, key, body, if (local) 90000 else 45000, if (local) 1500 else 8000)
+                    Net.post(url, key, body, if (local) 90000 else if (p.needsKey) 40000 else 25000, if (local) 1500 else 8000)
                 } catch (e: Exception) {
-                    return Pair(null, p.name + ": нет связи (" + (e.message ?: "сеть") + ")")
+                    if (!local) cool[p.id] = System.currentTimeMillis() + 180000L
+                    return Pair(null, p.name + ": не ответил вовремя")
                 }
                 if (r.code in 200..299) {
                     try {
@@ -375,7 +394,7 @@ object Ai {
     }
 
     /** Возвращает (текст, ошибка). Вызывать из фонового потока. Сервисы опрашиваются «внахлёст». */
-    fun complete(prefs: Prefs, system: String, history: List<Msg>, user: String, image: String? = null, maxMs: Long = 80000L): Pair<String?, String?> {
+    fun complete(prefs: Prefs, system: String, history: List<Msg>, user: String, image: String? = null, maxMs: Long = 50000L): Pair<String?, String?> {
         val list = chain(prefs, image != null)
         if (list.isEmpty()) {
             return Pair(null, "Нужен сервис, который видит изображения: Gemini, Groq, OpenRouter или Mistral (бесплатный ключ в настройках). Без ключа картинки понимает только Pollinations — включите «Резервные сервисы».")
@@ -384,12 +403,13 @@ object Ai {
         var started = 0
         var finished = 0
         val deadline = System.currentTimeMillis() + maxMs
+        if (abort) return Pair(null, "Остановлено")
         fun launch(i: Int) {
             started++
             val p = list[i]
             Thread {
                 val r = try {
-                    callProvider(prefs, p, i == 0, i == list.size - 1, system, history, user, image)
+                    callProvider(prefs, p, p.id == byId(prefs.aiProv).id, i == list.size - 1, system, history, user, image)
                 } catch (e: Exception) {
                     Pair<String?, String?>(null, p.name + ": " + (e.message ?: "ошибка"))
                 }
@@ -399,8 +419,8 @@ object Ai {
         launch(0)
         var lastErr: String? = null
         while (finished < started || started < list.size) {
-            if (System.currentTimeMillis() > deadline) break
-            val wait = if (started < list.size) 6000L else 4000L
+            if (System.currentTimeMillis() > deadline || abort) break
+            val wait = if (started < list.size) 3500L else 3000L
             val r = q.poll(wait, TimeUnit.MILLISECONDS)
             if (r == null) {
                 if (started < list.size) launch(started)
@@ -409,6 +429,8 @@ object Ai {
             finished++
             if (r.second != null) {
                 lastUsed = list[r.first].name
+                lastGood = list[r.first].id
+                lastGoodAt = System.currentTimeMillis()
                 return Pair(r.second, null)
             }
             lastErr = r.third

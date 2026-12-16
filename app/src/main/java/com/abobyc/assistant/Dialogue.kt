@@ -235,9 +235,14 @@ object Dialogue {
         val answer = if (mem.isEmpty()) answer0 else if (answer0.isBlank()) mem else answer0 + "\n" + mem
         messages.add(Msg("a", answer, System.currentTimeMillis()))
         persist()
+        // в «островке» не должно быть служебных меток картинок
+        val shown = if (Imgs.hasImage(answer)) {
+            val t = Imgs.strip(answer).replace("[картинка]", "").trim()
+            if (t.isEmpty()) "🖼 Картинка готова — она в чате ABOBYC" else "🖼 " + t
+        } else answer
         for (l in listeners) {
             l.onChanged()
-            l.onAnswer(userText, answer)
+            l.onAnswer(userText, shown)
         }
         finishTurn(answer, byVoice)
     }
