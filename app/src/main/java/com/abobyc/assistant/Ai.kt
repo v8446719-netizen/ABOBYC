@@ -173,6 +173,14 @@ object Ai {
         sb.append("NOTE arg=текст заметки; COPY arg=текст в буфер; CALC arg=выражение вроде 12*(3+4); TIME; DATE; BATTERY.\n")
         sb.append("Для OPEN бери название ТОЧНО из списка установленных приложений ниже (пользователь может говорить по-русски, например «аюграм» = AyuGram). ")
         sb.append("Для CALL, SMS и MSG в arg пиши имя так, как его назвал пользователь, не выдумывай.\n")
+        sb.append("ПРАВИЛА. 1) «найди/найти X в ютубе/YouTube» — PLAY arg=X (только запрос, без слов «в ютубе»). ")
+        sb.append("2) «открой чат X» — CLICK arg=название чата как оно написано на экране. ")
+        sb.append("3) «выйди из чата», «назад», «закрой чат» — NAV back; «выйди из приложения» — NAV home. ")
+        sb.append("4) «напиши <кому> <текст>»: в arg ТОЛЬКО имя, @ник или название чата (без слов «человеку», «пользователю», «в чат»), в arg2 — сам текст. ")
+        sb.append("5) Если не уверен, как называется чат или контакт, или задача из нескольких шагов внутри приложения — AGENT с полной целью, например: «В ВК открой чат «С кем можно поговорить 50/50» и отправь «доброе утро»». ")
+        sb.append("6) Составную команду («открой вк и напиши…») возвращай как несколько действий по порядку. ")
+        sb.append("7) Если в конце сообщения есть блок [Экран…], выбирай названия и кнопки из него. ")
+        sb.append("8) Никогда не отвечай «не понял», если можно сделать разумное действие или переспросить одним коротким вопросом в reply.\n")
         if (apps.isNotEmpty()) sb.append("Установленные приложения: ").append(apps.take(1800)).append("\n")
         sb.append("Для фактов и знаний отвечай сам в reply. Не придумывай kind вне списка.")
         return sb.toString()
@@ -209,14 +217,17 @@ object Ai {
     private fun errText(r: HttpRes, p: Provider): String {
         return when (r.code) {
             401, 403 -> p.name + ": ключ не подошёл (код " + r.code + "). Проверьте ключ в настройках."
-            402 -> p.name + ": на счёте нет средств (код 402)."
+            402 -> if (p.needsKey) p.name + ": нужна оплата или лимит ключа исчерпан (код 402)." else p.name + ": бесплатный лимит на сегодня исчерпан, подождите."
             429 -> if (p.id == "poll") {
                 "Без ключа ИИ отвечает не чаще раза в 45 секунд. Добавьте ключ или запустите локальный ИИ (Профиль → Настройки → ИИ)."
             } else {
                 p.name + ": лимит запросов исчерпан, подождите минуту."
             }
             in 500..599 -> p.name + ": сервис перегружен (код " + r.code + ")."
-            else -> p.name + ": ошибка " + r.code + " " + r.text.take(120)
+            else -> {
+                Log.add("ai " + p.id + " " + r.code + " " + r.text.take(200))
+                p.name + ": сервис отклонил запрос (код " + r.code + ")."
+            }
         }
     }
 
@@ -364,7 +375,7 @@ object Ai {
     }
 
     /** Возвращает (текст, ошибка). Вызывать из фонового потока. Сервисы опрашиваются «внахлёст». */
-    fun complete(prefs: Prefs, system: String, history: List<Msg>, user: String, image: String? = null): Pair<String?, String?> {
+    fun complete(prefs: Prefs, system: String, history: List<Msg>, user: String, image: String? = null, maxMs: Long = 80000L): Pair<String?, String?> {
         val list = chain(prefs, image != null)
         if (list.isEmpty()) {
             return Pair(null, "Нужен сервис, который видит изображения: Gemini, Groq, OpenRouter или Mistral (бесплатный ключ в настройках). Без ключа картинки понимает только Pollinations — включите «Резервные сервисы».")
@@ -372,7 +383,7 @@ object Ai {
         val q = LinkedBlockingQueue<Triple<Int, String?, String?>>()
         var started = 0
         var finished = 0
-        val deadline = System.currentTimeMillis() + 80000L
+        val deadline = System.currentTimeMillis() + maxMs
         fun launch(i: Int) {
             started++
             val p = list[i]
@@ -403,7 +414,7 @@ object Ai {
             lastErr = r.third
             if (started < list.size) launch(started)
         }
-        return Pair(null, lastErr ?: "ИИ не ответил")
+        return Pair(null, (lastErr ?: "ИИ не ответил") + " Подождите минуту или добавьте бесплатный ключ: Профиль → Настройки → ИИ.")
     }
 
     fun parsePlanPublic(content: String): AiResult = parsePlan(content)

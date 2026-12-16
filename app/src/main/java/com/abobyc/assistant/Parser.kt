@@ -38,9 +38,33 @@ object Parser {
         "пятьдесят" to 50, "шестьдесят" to 60
     )
 
+    private val YT = "(?:ютубе|ютуб|youtube|ютьюбе|ютьюб|ютюбе|ютюб)"
+    private val ytRes = listOf(
+        Regex("^(?:открой\\s+)?(?:поиск\\s+)?(?:в|на)\\s+" + YT + "[,\\s]+(?:и\\s+)?(?:найди|найти|поищи|ищи|напиши|набери|введи)\\s+(?:там\\s+)?(.+)$", I),
+        Regex("^(?:найди|найти|поищи|ищи|покажи)\\s+(?:мне\\s+)?(?:в|на)\\s+" + YT + "\\s+(.+)$", I),
+        Regex("^(?:открой|запусти|зайди в)\\s+" + YT + "[,\\s]+(?:и\\s+)?(?:найди|найти|поищи|ищи|напиши|набери|введи)\\s+(?:там\\s+)?(.+)$", I),
+        Regex("^" + YT + "[,\\s]+(?:найди|найти|поищи|ищи)\\s+(.+)$", I)
+    )
+    private val wikiRe = Regex("^(?:(?:найди|найти|поищи|открой)\\s+(?:мне\\s+)?(?:в|на)\\s+(?:википедии|вики)|вики|википедия)\\s+(.+)$", I)
+    private val fillerRe = Regex("^(?:человеку|человек|пользователю|пользователь|юзеру|контакту|собеседнику)\\s+", I)
+
+    private fun noFiller(s: String): String = s.replace(fillerRe, "").trim()
+
     fun parse(text: String): List<Act> {
         val clean = text.replace('ё', 'е').replace('Ё', 'Е').replace('\n', ',').trim()
         val stripped = presplit(stripWake(clean))
+        for (r in ytRes) {
+            val m = r.find(stripped)
+            if (m != null) {
+                val q = m.groupValues[1].trim().trimEnd('.', '!')
+                if (q.isNotEmpty() && q.lowercase() != "там") return listOf(Act("PLAY", q))
+            }
+        }
+        val w = wikiRe.find(stripped)
+        if (w != null) {
+            val q = java.net.URLEncoder.encode(w.groupValues[1].trim(), "UTF-8")
+            return listOf(Act("URL", "https://ru.wikipedia.org/w/index.php?search=" + q))
+        }
         val rem = Regex("^запомни[,:]?\\s+что\\s+(.+)$", I).find(stripped)
         if (rem != null) return listOf(Act("REMEMBER", rem.groupValues[1].trim()))
         val parts = stripped.split(splitRe).map { it.trim() }.filter { it.isNotEmpty() }
@@ -309,6 +333,16 @@ object Parser {
                 .containsMatchIn(l)
         ) return Act("NAV", "home")
         if (Regex("^(?:нажми\\s+)?(?:кнопку\\s+)?(?:назад|вернись|вернись назад)$").containsMatchIn(l)) return Act("NAV", "back")
+        if (Regex("^(?:выйди|выйти|выходи|выход|уйди)$").containsMatchIn(l)) return Act("NAV", "back")
+        if (Regex("^(?:выйди|выйти|выходи|вернись|уйди)\\s+(?:из|с)\\s+(?:этого\\s+|этой\\s+|текущего\\s+|текущей\\s+)?(?:чата|диалога|переписки|беседы|окна|раздела|экрана|страницы|видео|профиля|канала)$").containsMatchIn(l)) {
+            return Act("NAV", "back")
+        }
+        if (Regex("^(?:закрой|закрыть)\\s+(?:этот\\s+|это\\s+|текущий\\s+|текущее\\s+)?(?:чат|диалог|окно|переписку|страницу|вкладку|видео)$").containsMatchIn(l)) {
+            return Act("NAV", "back")
+        }
+        if (Regex("^(?:выйди|выйти|закрой|закрыть)\\s+(?:из\\s+)?(?:этого\\s+)?(?:приложения|программы|приложение)$").containsMatchIn(l)) {
+            return Act("NAV", "home")
+        }
         if (Regex("недавн|последние приложения|список приложений|переключатель приложений").containsMatchIn(l)) {
             return Act("NAV", "recents")
         }
@@ -333,15 +367,21 @@ object Parser {
         if (Regex("^(?:открой|зайди в|перейди в|покажи)\\s+(?:список\\s+)?(?:чат|чаты|диалоги|сообщения|переписки)$", I).containsMatchIn(seg)) {
             return Act("WAIT")
         }
+        val chatNamed = Regex("^(?:открой|зайди в|перейди в|найди|выбери)\\s+(?:чат|диалог|переписку|беседу)\\s+(?:с\\s+|под названием\\s+|называется\\s+)?(.+)$", I).find(seg)
+        if (chatNamed != null) {
+            val nm = noFiller(chatNamed.groupValues[1]).trim()
+            if (nm.startsWith("@")) return Act("AGENT", "Открой чат с пользователем «" + nm + "»: найди его через поиск в приложении и открой переписку")
+            return Act("CLICK", nm)
+        }
         if (Regex("^(?:нажми\\s+)?(?:кнопку\\s+)?(?:отправь|отправить|отправляй)(?:\\s+(?:это|его|сообщение|уже))?$", I).containsMatchIn(seg) ||
             Regex("^(?:нажми\\s+)?(?:на\\s+)?(?:кнопку\\s+)?отправить$", I).containsMatchIn(seg)
         ) return Act("SEND")
 
         val inApp = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:сообщение\\s+)?(?:в|во|через|по)\\s+(" + MSGAPP + ")\\s+(.+)$", I).find(seg)
-        if (inApp != null) return Act("MSG", inApp.groupValues[2].trim(), "", -1, -1, inApp.groupValues[1].trim())
+        if (inApp != null) return Act("MSG", noFiller(inApp.groupValues[2]), "", -1, -1, inApp.groupValues[1].trim())
         val inApp2 = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:сообщение\\s+)?(.+?)\\s+(?:в|во|через|по)\\s+(" + MSGAPP + ")\\s+(.+)$", I).find(seg)
         if (inApp2 != null) {
-            return Act("MSG", inApp2.groupValues[1].trim() + " " + inApp2.groupValues[3].trim(), "", -1, -1, inApp2.groupValues[2].trim())
+            return Act("MSG", noFiller(inApp2.groupValues[1].trim() + " " + inApp2.groupValues[3].trim()), "", -1, -1, inApp2.groupValues[2].trim())
         }
 
         if (Regex("^(?:запомни|запомни,)\\s+(?:что\\s+|:\\s*)?(?:я |мо[йяеё][а-я]* |меня |мой |моя |моё |у меня )").containsMatchIn(l)) {
@@ -364,7 +404,7 @@ object Parser {
         val sms = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:сообщение\\s+|смс\\s+)?(.+)$", I).find(seg)
         if (sms != null) {
             val isSms = Regex("^(?:напиши|отправь|скинь|кинь|пошли)\\s+(?:смс|sms)\\s", I).containsMatchIn(seg)
-            val rest = sms.groupValues[1].replace(Regex("^(?:смс|sms)\\s+", I), "").trim()
+            val rest = noFiller(sms.groupValues[1].replace(Regex("^(?:смс|sms)\\s+", I), "").trim())
             return Act(if (isSms) "SMS" else "MSG", rest)
         }
 
@@ -402,7 +442,7 @@ object Parser {
 
         // Поиск
         val search = Regex(
-            "^(?:найди|загугли|поищи|погугли)\\s+(?:мне\\s+)?(?:в\\s+(?:гугле|гугл|интернете|интернет|google|яндексе|сети)\\s+)?(.+)$", I
+            "^(?:найди|найти|загугли|поищи|погугли)\\s+(?:мне\\s+)?(?:в\\s+(?:гугле|гугл|интернете|интернет|google|яндексе|сети)\\s+)?(.+)$", I
         ).find(seg)
         if (search != null) return Act("SEARCH", search.groupValues[1].trim())
 
@@ -430,7 +470,11 @@ object Parser {
         val open = Regex(
             "^(?:открой|запусти|включи|зайди в|зайди на|перейди в|покажи|открыть)\\s+(?:приложение\\s+)?(.+)$", I
         ).find(seg)
-        if (open != null) return Act("OPEN", open.groupValues[1].trim())
+        if (open != null) {
+            val what = open.groupValues[1].trim()
+            if (what.split(Regex("\\s+")).size > 3) return Act("UNKNOWN", seg)
+            return Act("OPEN", what)
+        }
 
         return Act("UNKNOWN", seg)
     }

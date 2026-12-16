@@ -139,6 +139,11 @@ object Brain {
         val acts = ArrayList<Act>()
         for (a in Parser.parse(text)) acts.add(resolve(a))
         val unknown = acts.any { it.kind == "UNKNOWN" }
+        if (!unknown && prefs.ai && risky(acts)) {
+            // сложная или неоднозначная команда: сначала ИИ, а если он не ответил — обычный разбор
+            val r = aiPlan(ctx, prefs, text, history, say, true)
+            if (r != null) return r
+        }
         if (unknown && prefs.ai) return viaAi(ctx, prefs, text, history, say)
         if (unknown && acts.all { it.kind == "UNKNOWN" }) {
             return "Не понял команду. Скажите «что ты умеешь» или включите ИИ в настройках."
@@ -146,19 +151,57 @@ object Brain {
         return runList(ctx, prefs, acts.filter { it.kind != "UNKNOWN" }, "", say)
     }
 
-    private fun viaAi(ctx: Context, prefs: Prefs, text: String, history: List<Msg>, say: (String) -> Unit): String {
+    private val uiKinds = setOf("MSG", "SMS", "CLICK", "TYPE", "SEARCH", "PLAY")
+    private val fillerWords = Regex("(^|\\s)(человек[а-я]*|пользовател[а-я]*|юзер[а-я]*|контакт[а-я]*|собеседник[а-я]*)(\\s|$)|@", RegexOption.IGNORE_CASE)
+
+    /** Когда обычный разбор может ошибиться и лучше спросить ИИ. */
+    private fun risky(acts: List<Act>): Boolean {
+        if (acts.any { it.kind == "OPEN_CHAT" || it.kind == "PICK" || it.kind == "SEND" || it.kind == "AGENT" }) return false
+        if (acts.size >= 2 && acts.any { uiKinds.contains(it.kind) }) return true
+        for (a in acts) {
+            if ((a.kind == "MSG" || a.kind == "SMS") && fillerWords.containsMatchIn(a.arg + " " + a.arg2)) return true
+        }
+        return false
+    }
+
+    /** Кратко о том, что на экране: помогает ИИ понять «нажми на первый чат», «выйди из чата». */
+    private fun screenContext(ctx: Context, prefs: Prefs, text: String): String {
+        if (!prefs.visualControl) return ""
+        if (!Regex("чат|нажми|выбери|здесь|тут|этом|экран|кнопк|вкладк|профил|подпис|напиши|отправь", RegexOption.IGNORE_CASE).containsMatchIn(text)) return ""
+        val acc = AbobycAccess.inst ?: return ""
+        return try {
+            val fg = acc.foreground()
+            if (fg.isEmpty() || fg == ctx.packageName) return ""
+            val labels = acc.nodes().map { it.label.trim() }.filter { it.length in 2..60 }.distinct().take(25)
+            if (labels.isEmpty()) return ""
+            "Экран: открыто приложение «" + Exec.labelOf(ctx, fg) + "». Видно: " + labels.joinToString(" | ")
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /** Разбор через ИИ. soft=true: при сбое вернуть null, чтобы сработал обычный разбор. */
+    private fun aiPlan(ctx: Context, prefs: Prefs, text: String, history: List<Msg>, say: (String) -> Unit, soft: Boolean): String? {
         val hist = ArrayList<Msg>()
         var end = history.size
         if (end > 0 && history[end - 1].role == "u" && history[end - 1].text == text) end--
         for (i in maxOf(0, end - 8) until end) hist.add(history[i])
         Ai.apps = Exec.appLabels(ctx)
-        val r = Ai.complete(prefs, Ai.system(prefs), hist, text)
-        val txt = r.first ?: return "⚠ " + (r.second ?: "ИИ не ответил")
+        val sc = screenContext(ctx, prefs, text)
+        val user = if (sc.isEmpty()) text else text + "\n\n[" + sc + "]"
+        val r = Ai.complete(prefs, Ai.system(prefs), hist, user, null, if (soft) 30000L else 80000L)
+        val txt = r.first ?: return if (soft) null else "⚠ " + (r.second ?: "ИИ не ответил")
         val res = Ai.parsePlanPublic(txt)
-        if (res.actions.isEmpty()) return if (res.reply.isNotEmpty()) res.reply else "Не знаю, что ответить."
+        if (res.actions.isEmpty()) {
+            if (res.reply.isNotEmpty()) return res.reply
+            return if (soft) null else "Не знаю, что ответить."
+        }
         if (res.reply.isNotEmpty()) say(res.reply)
         return runList(ctx, prefs, res.actions, res.reply, say)
     }
+
+    private fun viaAi(ctx: Context, prefs: Prefs, text: String, history: List<Msg>, say: (String) -> Unit): String =
+        aiPlan(ctx, prefs, text, history, say, false) ?: "⚠ ИИ не ответил"
 
     private fun runList(ctx: Context, prefs: Prefs, acts: List<Act>, head: String, say: (String) -> Unit): String {
         val out = ArrayList<String>()
