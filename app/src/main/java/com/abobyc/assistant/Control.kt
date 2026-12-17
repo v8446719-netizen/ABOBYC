@@ -171,9 +171,9 @@ object Messenger {
 
         val acc = AbobycAccess.inst
             ?: return Res(false, "Для отправки в «" + label + "» включите службу доступности ABOBYC (Профиль → Разрешения Android)")
-        if (prefs.confirmSend) say("Отправляю " + shown + ": " + text)
         val r = viaScreen(ctx, acc, pkg, label, shown, who, text, hit, doSend)
         if (r.ok) return r
+        if (r.msg.startsWith("Не отправил")) return r
         // Резерв: ИИ-агент попробует сам, если ИИ включён
         if (prefs.ai && prefs.visualControl && doSend) {
             say("Пробую другим способом")
@@ -188,6 +188,7 @@ object Messenger {
     private fun sendSms(ctx: Context, prefs: Prefs, hit: Contacts.Hit?, shown: String, text: String, doSend: Boolean = true): Res {
         if (hit == null) return Res(false, "Не нашёл контакт «" + shown + "». Скажите, в каком приложении писать, например: «в телеграме»")
         if (doSend && ctx.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
+            if (!Confirm.gate(prefs, text, hit.name + " · СМС")) return Res(false, "Не отправил СМС для «" + hit.name + "»")
             try {
                 val sm: SmsManager = if (Build.VERSION.SDK_INT >= 31) {
                     ctx.getSystemService(SmsManager::class.java)
@@ -317,6 +318,9 @@ object Messenger {
         if (!acc.setText(msgField.info, text)) return Res(false, "Не смог ввести текст в «" + label + "»")
         if (!doSend) return Res(true, "Набрал «" + text + "» в чате «" + shown + "», не отправляю. Скажите «отправь», когда нужно")
         acc.settle(900L, 350L)
+        if (!Confirm.gate(Prefs(ctx), text, shown + " · " + label)) {
+            return Res(false, "Не отправил «" + text.take(60) + "». Текст остался в чате «" + shown + "»")
+        }
         var sent = acc.pressSend()
         if (!sent) {
             acc.settle(500L)
@@ -348,6 +352,7 @@ object Agent {
         val acc = AbobycAccess.inst ?: return Res(false, "Включите службу доступности ABOBYC (Профиль → Разрешения Android)")
         if (!prefs.ai) return Res(false, "Для сложных действий нужен ИИ: включите его в настройках")
         val hist = StringBuilder()
+        var lastTyped = ""
         var step = 0
         var fails = 0
         while (step < maxSteps && !cancel) {
@@ -402,6 +407,7 @@ object Agent {
                     if (target == null) hist.append("шаг ").append(step).append(": нет поля\n")
                     else {
                         acc.setText(target.info, t)
+                        lastTyped = t
                         hist.append("шаг ").append(step).append(": ввёл «").append(t.take(30)).append("»\n")
                     }
                 }
@@ -418,6 +424,9 @@ object Agent {
                     hist.append("шаг ").append(step).append(": домой\n")
                 }
                 "send" -> {
+                    if (!Confirm.gate(prefs, lastTyped.ifEmpty { "сообщение" }, Exec.labelOf(ctx, acc.foreground()))) {
+                        return Res(false, "Отправка отменена: вы не подтвердили")
+                    }
                     val ok = acc.pressSend()
                     hist.append("шаг ").append(step).append(if (ok) ": нажал отправить\n" else ": кнопки отправки нет\n")
                 }

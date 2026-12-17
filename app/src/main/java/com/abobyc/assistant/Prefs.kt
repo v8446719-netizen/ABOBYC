@@ -285,9 +285,30 @@ class Prefs(ctx: Context) {
         set(v) = putB("show_open", v)
 
     /** Спрашивать подтверждение перед отправкой сообщений. */
+    /** Спрашивать «да/нет» перед отправкой любого сообщения. */
     var confirmSend: Boolean
-        get() = bool("confirm_send", false)
-        set(v) = putB("confirm_send", v)
+        get() = bool("ask_before_send", true)
+        set(v) = putB("ask_before_send", v)
+
+    /** Грамматика и перевод по команде («исправь ошибки», «переведи на английский»). */
+    var gramOn: Boolean
+        get() = bool("gram_on", true)
+        set(v) = putB("gram_on", v)
+
+    /** Исправлять ошибки в диктуемых сообщениях перед отправкой. */
+    var autoFix: Boolean
+        get() = bool("auto_fix", true)
+        set(v) = putB("auto_fix", v)
+
+    /** Язык ответов: 0 как у вопроса, 1 русский, 2 English. */
+    var replyLang: Int
+        get() = int("reply_lang", 0)
+        set(v) = putI("reply_lang", v)
+
+    /** Энергопотребление: 0 экономный, 1 сбалансированный, 2 максимальный. */
+    var powerMode: Int
+        get() = int("power_mode", 1)
+        set(v) = putI("power_mode", v)
 
     var saveHistory: Boolean
         get() = bool("save_hist", true)

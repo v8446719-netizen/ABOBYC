@@ -280,6 +280,29 @@ object Icons {
                 path.lineTo(9f, 18f); path.lineTo(5f, 21f); path.lineTo(5f, 18f); path.cubicTo(3.9f, 18f, 3f, 17.1f, 3f, 16f); path.close()
                 c.drawPath(path, p)
             }
+            "like", "dislike" -> {
+                if (name == "dislike") {
+                    c.save()
+                    c.scale(1f, -1f, 12f, 12f)
+                }
+                rr(c, p, 3f, 11f, 7f, 21f, 1.5f)
+                path.moveTo(8.5f, 11.5f); path.lineTo(11.5f, 4f); path.quadTo(14.5f, 4f, 14.5f, 7f)
+                path.lineTo(13.8f, 10f); path.lineTo(18.5f, 10f); path.quadTo(21f, 10f, 20.6f, 12.6f)
+                path.lineTo(19.4f, 19f); path.quadTo(19f, 21f, 17f, 21f); path.lineTo(8.5f, 21f)
+                c.drawPath(path, p)
+                if (name == "dislike") c.restore()
+            }
+            "more" -> {
+                c.drawCircle(5f, 12f, 1.7f, f)
+                c.drawCircle(12f, 12f, 1.7f, f)
+                c.drawCircle(19f, 12f, 1.7f, f)
+            }
+            "pin" -> {
+                path.moveTo(9f, 3f); path.lineTo(15f, 3f); path.lineTo(14f, 9f); path.lineTo(18f, 13f)
+                path.lineTo(6f, 13f); path.lineTo(10f, 9f); path.close()
+                c.drawPath(path, p)
+                line(c, p, 12f, 13f, 12f, 21f)
+            }
             "image" -> {
                 rr(c, p, 3f, 4f, 21f, 20f, 3.5f)
                 c.drawCircle(9f, 10f, 1.7f, p)

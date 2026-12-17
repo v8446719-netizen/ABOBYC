@@ -358,28 +358,32 @@ class MainActivity : Activity() {
         val rows = ArrayList<View>()
         for (c in all) {
             val sub = chats.preview(c.id) + "\n" + dateFmt.format(Date(c.ts))
-            val r = menuRow("chat", c.title, sub) {
+            val mb = FrameLayout(this)
+            mb.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            mb.addView(IconView(this, "more", C.SUB), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            mb.setOnClickListener { chatMenu(c) }
+            val r = row(if (c.pinned) "pin" else "chat", c.title, sub, mb) {
                 Dialogue.openChat(c.id)
                 openChat()
-            }
-            r.setOnLongClickListener {
-                chatMenu(c)
-                true
             }
             rows.add(r)
         }
         l.addView(group(rows))
-        l.addView(hintText("Удерживайте чат, чтобы переименовать, скопировать или удалить"))
+        l.addView(hintText("Нажмите ⋮ у чата, чтобы закрепить, переименовать, скопировать или удалить"))
     }
 
     private fun chatMenu(c: ChatMeta) {
-        choiceDialog(c.title, listOf("Переименовать", "Скопировать переписку", "Удалить"), -1) { i ->
+        choiceDialog(c.title, listOf(if (c.pinned) "Открепить" else "Закрепить", "Переименовать", "Скопировать переписку", "Удалить"), -1) { i ->
             when (i) {
-                0 -> inputDialog("Название чата", "Название", c.title) { t ->
+                0 -> {
+                    chats.pin(c.id, !c.pinned)
+                    showTab(0)
+                }
+                1 -> inputDialog("Название чата", "Название", c.title) { t ->
                     if (t.isNotEmpty()) chats.rename(c.id, t)
                     showTab(0)
                 }
-                1 -> copyText(chats.export(c.id))
+                2 -> copyText(chats.export(c.id))
                 else -> confirmDialog("Удалить чат?", "«" + c.title + "» будет удалён без возможности восстановления.", "Удалить") {
                     chats.delete(c.id)
                     if (Dialogue.chatId == c.id) Dialogue.newChat(false)
@@ -563,12 +567,69 @@ class MainActivity : Activity() {
         d.show()
     }
 
-    /** Долгое нажатие на сообщение. */
-    private fun messageMenu(m: Msg) {
+    private val reactions = HashMap<Long, Int>()
+    private val openSteps = HashSet<Long>()
+    private var pendingEdit: ((String) -> Unit)? = null
+
+    private fun plainOf(m: Msg): String =
+        Imgs.strip(m.text).replace("[картинка]", "").replace(Regex("\n{2,}"), "\n").trim()
+
+    private fun actionIcon(name: String, active: Boolean, onClick: () -> Unit): View {
+        val f = FrameLayout(this)
+        f.setPadding(dp(9), dp(7), dp(9), dp(7))
+        f.addView(IconView(this, name, if (active) C.ACC1 else C.SUB), FrameLayout.LayoutParams(dp(17), dp(17)))
+        f.setOnClickListener { onClick() }
+        f.press()
+        return f
+    }
+
+    /** Значки под сообщением: копировать, озвучить, ещё раз, оценка, ещё. */
+    private fun actionRow(m: Msg): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        val plain = plainOf(m)
+        if (plain.isNotEmpty()) row.addView(actionIcon("copy", false) { copyText(plain) })
+        if (m.role == "u") {
+            row.addView(actionIcon("pencil", false) {
+                val t = Dialogue.editFrom(m)
+                if (t != null) pendingEdit?.invoke(t) else toast("Это сообщение нельзя изменить")
+            })
+        } else {
+            if (plain.isNotEmpty()) {
+                row.addView(actionIcon("volume", false) {
+                    val sp = Dialogue.speakable(m.text)
+                    if (sp.isNotEmpty()) Speaker.say(sp)
+                })
+            }
+            val last = Dialogue.messages.lastOrNull() === m
+            if (last) row.addView(actionIcon("refresh", false) { Dialogue.regenerate() })
+            val rc = reactions[m.ts] ?: 0
+            row.addView(actionIcon("like", rc == 1) {
+                reactions[m.ts] = if (rc == 1) 0 else 1
+                if (rc != 1) toast("Спасибо!")
+                chatListener?.onChanged()
+            })
+            row.addView(actionIcon("dislike", rc == 2) {
+                reactions[m.ts] = if (rc == 2) 0 else 2
+                if (rc != 2 && last) {
+                    toast("Попробую ответить иначе")
+                    Dialogue.regenerate()
+                } else {
+                    chatListener?.onChanged()
+                }
+            })
+        }
+        row.addView(actionIcon("more", false) { moreMenu(m) })
+        return row
+    }
+
+    /** Меню «ещё» под сообщением. */
+    private fun moreMenu(m: Msg) {
         val names = ArrayList<String>()
         val acts = ArrayList<() -> Unit>()
         val img = Imgs.firstPath(m.text)
-        val plain = Imgs.strip(m.text).replace("[картинка]", "").replace(Regex("\n{2,}"), "\n").trim()
+        val plain = plainOf(m)
         if (img != null) {
             names.add("Открыть картинку")
             acts.add { showImage(img) }
@@ -578,23 +639,8 @@ class MainActivity : Activity() {
             acts.add { shareImg(img) }
         }
         if (plain.isNotEmpty()) {
-            names.add("Копировать текст")
-            acts.add { copyText(plain) }
             names.add("Поделиться текстом")
             acts.add { shareText(plain) }
-        }
-        if (m.role == "a" && plain.isNotEmpty()) {
-            names.add("Озвучить")
-            acts.add {
-                val sp = Dialogue.speakable(m.text)
-                if (sp.isNotEmpty()) Speaker.say(sp)
-            }
-        }
-        if (m.role == "a" && Dialogue.messages.lastOrNull() === m) {
-            names.add("Ответить ещё раз")
-            acts.add { Dialogue.regenerate() }
-        }
-        if (plain.isNotEmpty()) {
             names.add("Запомнить")
             acts.add {
                 if (!prefs.memoryOn) {
@@ -611,6 +657,33 @@ class MainActivity : Activity() {
         names.add("Удалить сообщение")
         acts.add { Dialogue.deleteMessage(m) }
         choiceDialog("Сообщение", names, -1) { i -> acts[i]() }
+    }
+
+    /** Вопрос «Отправить сообщение?» прямо в чате. */
+    private fun confirmCard(r: Confirm.Req): View {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(14), dp(16), dp(14))
+        box.background = bg(C.CARD, dp(22), 2, C.ACC1)
+        box.addView(tv("Отправить сообщение?", 15f, C.TEXT, true))
+        if (r.where.isNotEmpty()) box.addView(tv("Куда: " + r.where, 12.5f, C.SUB))
+        val q = tv("«" + r.text + "»", 14.5f, C.TEXT)
+        q.setPadding(0, dp(8), 0, dp(10))
+        box.addView(q)
+        val btns = LinearLayout(this)
+        btns.orientation = LinearLayout.HORIZONTAL
+        btns.addView(pillBtn("Отправить", "send") { Confirm.resolve(true) })
+        val nl = LinearLayout.LayoutParams(WRAP, WRAP)
+        nl.leftMargin = dp(10)
+        btns.addView(pillBtn("Не отправлять", "close") { Confirm.resolve(false) }, nl)
+        box.addView(btns)
+        val h = tv("Можно ответить голосом: «да» или «нет»", 11.5f, C.SUB)
+        h.setPadding(0, dp(8), 0, 0)
+        box.addView(h)
+        val lp = LinearLayout.LayoutParams(MATCH, WRAP)
+        lp.topMargin = dp(8)
+        box.layoutParams = lp
+        return box
     }
 
     fun openChat() {
@@ -748,6 +821,31 @@ class MainActivity : Activity() {
             }.start()
         }
 
+        fun transformInput(mode: String, arg: String) {
+            if (!prefs.gramOn) {
+                toast("Грамматика выключена: Настройки → Память и текст")
+                return
+            }
+            val src = input.text.toString().trim()
+            if (src.isEmpty()) {
+                toast("Сначала напишите текст в поле")
+                return
+            }
+            toast(if (mode == "fix") "Проверяю текст…" else "Перевожу…")
+            Thread {
+                val r = Gram.process(prefs, mode, arg, src)
+                runOnUiThread {
+                    val res = r.first
+                    if (res != null) {
+                        input.setText(res)
+                        input.setSelection(res.length)
+                    } else {
+                        toast(r.second ?: "Не получилось")
+                    }
+                }
+            }.start()
+        }
+
         fun showAttachSheet() {
             sheet("Прикрепить") { box, dismiss ->
                 box.addView(twoRow(
@@ -791,6 +889,19 @@ class MainActivity : Activity() {
                         }
                     }
                 ))
+                val l4 = tv("Текст в поле ввода", 12f, C.SUB, true)
+                l4.setPadding(dp(4), dp(14), 0, dp(6))
+                box.addView(l4)
+                box.addView(twoRow(
+                    attachBtn("check", "Исправить текст") {
+                        dismiss()
+                        transformInput("fix", "")
+                    },
+                    attachBtn("globe", "На английский") {
+                        dismiss()
+                        transformInput("translate", "английский")
+                    }
+                ))
                 val l3 = tv("Ещё", 12f, C.SUB, true)
                 l3.setPadding(dp(4), dp(14), 0, dp(2))
                 box.addView(l3)
@@ -816,6 +927,11 @@ class MainActivity : Activity() {
             }
         }
 
+        pendingEdit = { t ->
+            input.setText(t)
+            input.setSelection(t.length)
+            input.requestFocus()
+        }
         val plus = circleBtn("plus", 42, false) { showAttachSheet() }
         comp.addView(plus)
         val il = LinearLayout.LayoutParams(0, WRAP, 1f)
@@ -859,7 +975,9 @@ class MainActivity : Activity() {
                 })
             } else {
                 for (m in l) msgs.addView(bubble(m))
-                if (Dialogue.state == Dialogue.State.THINK) {
+                val cp = Confirm.pending
+                if (cp != null) msgs.addView(confirmCard(cp))
+                if (Dialogue.state == Dialogue.State.THINK && cp == null) {
                     val t = tv("Думаю…", 13f, C.SUB)
                     t.setPadding(dp(4), dp(6), 0, dp(6))
                     pulse(t)
@@ -968,36 +1086,59 @@ class MainActivity : Activity() {
                 }
                 roundClip(iv, 16f)
                 iv.setOnClickListener { if (th != null) showImage(s) }
-                iv.setOnLongClickListener {
-                    messageMenu(m)
-                    true
-                }
                 val il = LinearLayout.LayoutParams(w, hh)
                 il.topMargin = dp(2)
                 il.bottomMargin = dp(2)
                 col.addView(iv, il)
             } else {
-                val t = tv("", chatSp(), C.TEXT)
-                t.setLineSpacing(0f, 1.08f)
-                t.text = if (mine) s else md(s)
-                t.maxWidth = maxW
-                if (mine) {
-                    t.setPadding(dp(13), dp(8), dp(13), dp(8))
-                    t.background = bg(C.TILE, dp(18))
+                val lines = s.split("\n")
+                val steps = lines.filter { it.startsWith("✓ ") || it.startsWith("✗ ") }
+                val rest = lines.filter { !(it.startsWith("✓ ") || it.startsWith("✗ ")) }.joinToString("\n").trim()
+                if (!mine && steps.isNotEmpty() && (steps.size >= 2 || rest.isNotEmpty())) {
+                    if (rest.isNotEmpty()) col.addView(textBubble(md(rest), false, maxW), LinearLayout.LayoutParams(WRAP, WRAP))
+                    val bad = steps.count { it.startsWith("✗") }
+                    val open = (bad > 0) != openSteps.contains(m.ts)
+                    val title = (if (bad == 0) "✓ " else "✗ ") + "Ход работы · " + steps.size +
+                        (if (bad > 0) " (ошибок: " + bad + ")" else "") + (if (open) "  ⌃" else "  ›")
+                    val hd = tv(title, 13f, if (bad == 0) C.OK else Color.parseColor("#FF6B6B"), true)
+                    hd.setPadding(dp(2), dp(6), dp(8), dp(6))
+                    hd.setOnClickListener {
+                        if (!openSteps.add(m.ts)) openSteps.remove(m.ts)
+                        chatListener?.onChanged()
+                    }
+                    col.addView(hd, LinearLayout.LayoutParams(WRAP, WRAP))
+                    if (open) {
+                        for (st in steps) {
+                            val stv = tv(st, 13f, C.SUB)
+                            stv.setPadding(dp(14), dp(2), dp(6), dp(2))
+                            stv.maxWidth = maxW
+                            col.addView(stv, LinearLayout.LayoutParams(WRAP, WRAP))
+                        }
+                    }
                 } else {
-                    t.setPadding(dp(2), dp(4), dp(6), dp(4))
+                    col.addView(textBubble(if (mine) s else md(s), mine, maxW), LinearLayout.LayoutParams(WRAP, WRAP))
                 }
-                t.setOnLongClickListener {
-                    messageMenu(m)
-                    true
-                }
-                col.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
             }
         }
+        col.addView(actionRow(m), LinearLayout.LayoutParams(WRAP, WRAP))
         row.addView(col, LinearLayout.LayoutParams(WRAP, WRAP))
         val lp = LinearLayout.LayoutParams(MATCH, WRAP)
         lp.topMargin = dp(5)
         row.layoutParams = lp
         return row
+    }
+
+    private fun textBubble(content: CharSequence, mine: Boolean, maxW: Int): TextView {
+        val t = tv("", chatSp(), C.TEXT)
+        t.setLineSpacing(0f, 1.08f)
+        t.text = content
+        t.maxWidth = maxW
+        if (mine) {
+            t.setPadding(dp(13), dp(8), dp(13), dp(8))
+            t.background = bg(C.TILE, dp(18))
+        } else {
+            t.setPadding(dp(2), dp(4), dp(6), dp(4))
+        }
+        return t
     }
 }

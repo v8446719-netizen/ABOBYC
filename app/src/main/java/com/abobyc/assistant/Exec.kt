@@ -324,10 +324,13 @@ object Exec {
                     if (sp0.hit == null && acc0 != null) {
                         val fg = acc0.foreground()
                         if (fg.isNotEmpty() && fg != ctx.packageName && acc0.firstEditable() != null) {
-                            val msg = words.joinToString(" ")
+                            val msg = Gram.dictation(Prefs(ctx), words.joinToString(" "))
                             if (acc0.typeInOtherApp(msg)) {
                                 if (a.kind == "MSG_DRAFT") return Res(true, "Набрал «" + msg + "», не отправляю. Скажите «отправь», когда нужно")
                                 acc0.settle(500L)
+                                if (!Confirm.gate(Prefs(ctx), msg, labelOf(ctx, fg))) {
+                                    return Res(false, "Не отправил. Текст «" + msg.take(60) + "» остался в поле")
+                                }
                                 val sent = acc0.pressSend()
                                 return Res(true, if (sent) "Написал и отправил: «" + msg + "»" else "Ввёл «" + msg + "». Скажите «отправь»")
                             }
@@ -335,7 +338,7 @@ object Exec {
                     }
                 }
                 val appName = if (a.kind == "SMS") "смс" else a.app
-                return Messenger.send(ctx, Prefs(ctx), appName, who, body, { }, a.kind != "MSG_DRAFT")
+                return Messenger.send(ctx, Prefs(ctx), appName, who, Gram.dictation(Prefs(ctx), body), { }, a.kind != "MSG_DRAFT")
             }
 
             "SEARCH" -> {

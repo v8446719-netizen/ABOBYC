@@ -52,7 +52,7 @@ object Ai {
         Provider(
             "ovh", "Без ключа (OVHcloud)",
             "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
-            listOf("gpt-oss-120b", "Qwen3.6-27B"), false, "",
+            listOf("gpt-oss-120b", "Qwen3.6-27B", "Qwen3.8-27B"), false, "",
             "Бесплатно без регистрации, 2 запроса в минуту"
         ),
         Provider(
@@ -65,15 +65,15 @@ object Ai {
         Provider(
             "gemini", "Google Gemini",
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            listOf("gemini-2.5-flash", "gemini-2.0-flash"), true,
+            listOf("gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.0-flash"), true,
             "https://aistudio.google.com/apikey",
             "Бесплатный ключ, очень умный, видит экран. Может понадобиться VPN",
-            "gemini-2.5-flash"
+            "gemini-3.6-flash"
         ),
         Provider(
             "groq", "Groq",
             "https://api.groq.com/openai/v1/chat/completions",
-            listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant"), true,
+            listOf("openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b", "llama-3.1-8b-instant"), true,
             "https://console.groq.com/keys",
             "Бесплатный ключ, самый быстрый. Может понадобиться VPN",
             "meta-llama/llama-4-scout-17b-16e-instruct"
@@ -82,13 +82,13 @@ object Ai {
             "openrouter", "OpenRouter (бесплатные модели)",
             "https://openrouter.ai/api/v1/chat/completions",
             listOf(
+                "openrouter/free",
                 "meta-llama/llama-3.3-70b-instruct:free",
-                "deepseek/deepseek-chat-v3-0324:free",
-                "google/gemini-2.0-flash-exp:free"
+                "deepseek/deepseek-chat-v3-0324:free"
             ), true,
             "https://openrouter.ai/keys",
             "Один бесплатный ключ — много моделей с пометкой :free",
-            "google/gemini-2.0-flash-exp:free"
+            "openrouter/free"
         ),
         Provider(
             "mistral", "Mistral",
@@ -101,9 +101,24 @@ object Ai {
         Provider(
             "cerebras", "Cerebras",
             "https://api.cerebras.ai/v1/chat/completions",
-            listOf("llama-3.3-70b", "llama3.1-8b"), true,
+            listOf("gpt-oss-120b", "llama-3.3-70b", "llama3.1-8b"), true,
             "https://cloud.cerebras.ai",
             "Бесплатный ключ, очень быстрый"
+        ),
+        Provider(
+            "zai", "Z.ai (GLM Flash)",
+            "https://api.z.ai/api/paas/v4/chat/completions",
+            listOf("glm-4.7-flash", "glm-4.5-flash"), true,
+            "https://z.ai",
+            "Бесплатные модели GLM Flash, видят картинки",
+            "glm-4.6v-flash"
+        ),
+        Provider(
+            "nvidia", "NVIDIA NIM",
+            "https://integrate.api.nvidia.com/v1/chat/completions",
+            listOf(), true,
+            "https://build.nvidia.com",
+            "Бесплатный ключ (нужен аккаунт NVIDIA Developer). Модель подбирается сама"
         ),
         Provider("custom", "Свой сервер (OpenAI-совместимый)", "", listOf(), true, "", "Любой адрес вида …/v1/chat/completions")
     )
@@ -149,10 +164,15 @@ object Ai {
             sb.append("Псевдонимы контактов (слово пользователя = имя в телефонной книге): ")
             sb.append(al.entries.joinToString("; ") { it.key + " = " + it.value }).append(".\n")
         }
+        when (prefs.replyLang) {
+            1 -> sb.append("Всегда отвечай по-русски. ")
+            2 -> sb.append("Always write the reply field in English. ")
+            else -> sb.append("Отвечай на том языке, на котором пишет пользователь (по умолчанию по-русски). ")
+        }
         when (prefs.replyStyle) {
-            0 -> sb.append("Отвечай по-русски, коротко и по делу (1–3 предложения, пока не просят подробнее). ")
-            2 -> sb.append("Отвечай по-русски подробно и по порядку: объясняй, приводи примеры, при необходимости списки. ")
-            else -> sb.append("Отвечай по-русски понятно и по делу (2–5 предложений, списком если так яснее). ")
+            0 -> sb.append("Коротко и по делу (1–3 предложения, пока не просят подробнее). ")
+            2 -> sb.append("Подробно и по порядку: объясняй, приводи примеры, при необходимости списки. ")
+            else -> sb.append("Понятно и по делу (2–5 предложений, списком если так яснее). ")
         }
         sb.append("Если пользователь просит что-то сделать на телефоне — верни действия. ")
         sb.append("Отвечай ТОЛЬКО одним JSON-объектом, без текста вне JSON:\n")
@@ -216,6 +236,41 @@ object Ai {
     /** Сервисы, которые недавно отказали из-за очереди: их спрашиваем в последнюю очередь. */
     private val cool = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    private val good = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val found = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<String>>>()
+    private val badModel = Regex(
+        "embed|whisper|tts|speech|audio|image|imagen|dall|veo|moderat|guard|rerank|ocr|transcri|video|safety|diffusion|flux|sdxl|clip|robotics",
+        RegexOption.IGNORE_CASE
+    )
+    private val goodModel = Regex("flash|instruct|chat|small|mini|fast|lite|versatile|gpt-oss|llama|qwen|nemotron|glm|gemma|mistral|deepseek", RegexOption.IGNORE_CASE)
+
+    /** Список моделей сервиса: названия меняются каждый месяц, поэтому берём их у самого сервиса. */
+    private fun discover(p: Provider, key: String): List<String> {
+        val now = System.currentTimeMillis()
+        val c = found[p.id]
+        if (c != null && now - c.first < 6L * 3600L * 1000L) return c.second
+        val out = ArrayList<String>()
+        try {
+            val u = p.url.replace("/chat/completions", "/models")
+            val h = if (key.isNotEmpty()) mapOf("Authorization" to "Bearer " + key) else emptyMap()
+            val r = Net.request("GET", u, h, null, 8000)
+            if (r.code == 200) {
+                val arr = JSONObject(r.text).optJSONArray("data") ?: JSONArray()
+                val ids = ArrayList<String>()
+                for (i in 0 until arr.length()) {
+                    val id = (arr.optJSONObject(i)?.optString("id") ?: "").removePrefix("models/")
+                    if (id.isNotEmpty() && !badModel.containsMatchIn(id)) ids.add(id)
+                }
+                val pool = if (p.id == "openrouter") ids.filter { it.endsWith(":free") } else ids
+                val pri = pool.filter { goodModel.containsMatchIn(it) }
+                out.addAll((pri + pool).distinct().take(6))
+            }
+        } catch (e: Exception) {
+        }
+        if (out.isNotEmpty()) found[p.id] = Pair(now, out)
+        return out
+    }
+
     /** Остановить ожидание ответа (кнопка «стоп», долгое молчание сервиса). */
     @Volatile
     var abort = false
@@ -270,7 +325,7 @@ object Ai {
                 if (out.any { it.id == p.id } || p.id == "custom" || p.id == "local" || !p.needsKey) continue
                 if (prefs.keyFor(p.id).isNotBlank()) out.add(p)
             }
-            for (id in listOf("poll", "kilo", "ovh")) {
+            for (id in listOf("poll", "ovh", "kilo")) {
                 if (out.none { it.id == id }) out.add(byId(id))
             }
         }
@@ -323,7 +378,17 @@ object Ai {
         } else {
             models.addAll(p.models)
         }
+        var discovered = false
+        if (models.isEmpty() && p.needsKey && p.id != "custom") {
+            discovered = true
+            for (d in discover(p, key)) if (!models.contains(d)) models.add(d)
+        }
         if (models.isEmpty()) return Pair(null, "Укажите модель в настройках ИИ.")
+        val gm = good[p.id]
+        if (gm != null && image == null && p.id != "poll" && p.id != "local" && !(selected && prefs.aiModel.isNotBlank())) {
+            models.remove(gm)
+            models.add(0, gm)
+        }
 
         // Без ключа длина запроса ограничена (у pollinations 16 000 знаков): лишнее обрезаем
         val cap = if (p.id == "poll") 14500 else 60000
@@ -352,7 +417,17 @@ object Ai {
 
         val local = p.id == "local"
         var lastErr = p.name + ": нет ответа"
-        for (model in models) {
+        var mi = 0
+        while (true) {
+            if (mi >= models.size) {
+                if (!discovered && p.needsKey && p.id != "custom") {
+                    discovered = true
+                    for (d in discover(p, key)) if (!models.contains(d)) models.add(d)
+                }
+                if (mi >= models.size) break
+            }
+            val model = models[mi]
+            mi++
             var attempt = 0
             while (attempt < 2) {
                 attempt++
@@ -371,6 +446,7 @@ object Ai {
                             lastErr = p.name + ": пустой ответ"
                             break
                         }
+                        if (image == null) good[p.id] = model
                         return Pair(c, null)
                     } catch (e: Exception) {
                         lastErr = p.name + ": непонятный ответ"

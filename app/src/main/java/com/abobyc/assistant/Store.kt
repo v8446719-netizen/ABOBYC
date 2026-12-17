@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ChatMeta(val id: String, val title: String, val ts: Long)
+data class ChatMeta(val id: String, val title: String, val ts: Long, val pinned: Boolean = false)
 
 /** Несколько чатов. Каждый чат хранится отдельно, список — в индексе. */
 class Chats(ctx: Context) {
@@ -36,11 +36,11 @@ class Chats(ctx: Context) {
             val a = JSONArray(sp.getString("index", "[]"))
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
-                out.add(ChatMeta(o.getString("id"), o.getString("t"), o.optLong("ts")))
+                out.add(ChatMeta(o.getString("id"), o.getString("t"), o.optLong("ts"), o.optBoolean("p", false)))
             }
         } catch (e: Exception) {
         }
-        return out.sortedByDescending { it.ts }
+        return out.sortedWith(compareByDescending<ChatMeta> { it.pinned }.thenByDescending { it.ts })
     }
 
     private fun writeIndex(l: List<ChatMeta>) {
@@ -50,6 +50,7 @@ class Chats(ctx: Context) {
             o.put("id", c.id)
             o.put("t", c.title)
             o.put("ts", c.ts)
+            o.put("p", c.pinned)
             a.put(o)
         }
         sp.edit().putString("index", a.toString()).apply()
@@ -58,12 +59,17 @@ class Chats(ctx: Context) {
     fun touch(id: String, title: String, ts: Long) {
         val l = list().filter { it.id != id }.toMutableList()
         val old = list().firstOrNull { it.id == id }
-        l.add(ChatMeta(id, if (title.isNotEmpty()) title else (old?.title ?: "Новый чат"), ts))
+        l.add(ChatMeta(id, if (title.isNotEmpty()) title else (old?.title ?: "Новый чат"), ts, old?.pinned ?: false))
         writeIndex(l)
     }
 
     fun rename(id: String, title: String) {
-        val l = list().map { if (it.id == id) ChatMeta(it.id, title, it.ts) else it }
+        val l = list().map { if (it.id == id) ChatMeta(it.id, title, it.ts, it.pinned) else it }
+        writeIndex(l)
+    }
+
+    fun pin(id: String, on: Boolean) {
+        val l = list().map { if (it.id == id) ChatMeta(it.id, it.title, it.ts, on) else it }
         writeIndex(l)
     }
 

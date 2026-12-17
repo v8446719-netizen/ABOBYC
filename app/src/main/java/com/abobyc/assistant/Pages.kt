@@ -157,7 +157,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             checkRow("cursor", "Визуальное управление", "Нажимает и вводит текст в других приложениях", prefs.visualControl, { prefs.visualControl = it }, "БЕТА"),
             toggleRow("sparkle", "Показывать, как открываются приложения", "Подсвечивает места нажатий", prefs.showOpening) { prefs.showOpening = it },
             toggleRow("eye", "Показывать экран ИИ", "Для «что на экране» отправляет снимок экрана (Android 11+)", prefs.shareScreen) { prefs.shareScreen = it },
-            toggleRow("send", "Спрашивать перед отправкой", "Озвучивает сообщение перед отправкой", prefs.confirmSend) { prefs.confirmSend = it }
+            toggleRow("send", "Подтверждать отправку сообщений", "Покажу текст и спрошу «да» или «нет»", prefs.confirmSend) { prefs.confirmSend = it }
         ))
 
         col.addView(sectionLabel("Инструменты"))
@@ -395,7 +395,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
 
         col.addView(group(
             menuRow("bell", "Напоминания", "Созданные голосом") { a.push("Напоминания") { remindersPage() } },
-            menuRow("sliders", "Настройки", "Оформление, речь, голос, ИИ") { a.push("Настройки") { settingsPage() } }
+            menuRow("sliders", "Настройки", "Все настройки по разделам и поиск") { a.push("Настройки") { settingsPage() } }
         ))
         col.addView(group(
             menuRow("db", "Данные и чаты", "История, заметки, очистка") { a.push("Данные и чаты") { dataPage() } },

@@ -167,6 +167,7 @@ object Dialogue {
     }
 
     fun stopAll() {
+        if (Confirm.pending != null) Confirm.resolve(false)
         Speaker.stop()
         Brain.cancel()
         voice?.stop()
@@ -183,6 +184,10 @@ object Dialogue {
             setState(State.IDLE)
             return
         }
+        if (Confirm.pending != null) {
+            submit(text, true)
+            return
+        }
         if (stopWords.matches(text)) {
             stopAll()
             return
@@ -196,6 +201,20 @@ object Dialogue {
     fun submit(text: String, byVoice: Boolean) {
         val c = ctx()
         val prefs = Prefs(c)
+        if (Confirm.pending != null) {
+            // идёт подтверждение отправки: «да» или «нет»
+            messages.add(Msg("u", text, System.currentTimeMillis()))
+            persist()
+            for (l in listeners) l.onChanged()
+            val yn = Confirm.parseYesNo(text)
+            if (yn != null) {
+                Confirm.resolve(yn)
+                setState(State.THINK)
+            } else {
+                notice("Сначала ответьте: отправить сообщение? «Да» или «Нет».")
+            }
+            return
+        }
         voiceTurn = byVoice
         Speaker.stop()
         messages.add(Msg("u", text, System.currentTimeMillis()))
@@ -245,6 +264,49 @@ object Dialogue {
             l.onAnswer(userText, shown)
         }
         finishTurn(answer, byVoice)
+    }
+
+    /** Ассистент спрашивает подтверждение отправки (или снимает вопрос). Вызывать из главного потока. */
+    fun onConfirm(active: Boolean) {
+        val r = Confirm.pending
+        if (active && r != null) {
+            val q = "Отправить «" + r.text.take(120) + "»" + (if (r.where.isNotEmpty()) " → " + r.where else "") + "? Скажите «да» или «нет»."
+            for (l in listeners) {
+                l.onChanged()
+                l.onNotice(q)
+            }
+            if (voiceTurn) {
+                Speaker.say("Отправить сообщение? Скажите да или нет.") { listenKeep() }
+            }
+        } else {
+            for (l in listeners) l.onChanged()
+        }
+    }
+
+    /** Слушать ответ, не обрывая выполняемую команду. */
+    fun listenKeep() {
+        val v = voice ?: return
+        if (Confirm.pending == null) return
+        Speaker.stop()
+        v.stop()
+        wakeRunning = false
+        voiceTurn = true
+        setState(State.LISTEN)
+        v.start(false, -1)
+    }
+
+    /** Убирает сообщение и всё после него, возвращает текст, чтобы его поправить. */
+    fun editFrom(m: Msg): String? {
+        val i = messages.indexOfFirst { it === m }
+        if (i < 0) return null
+        val t = m.text
+        if (Imgs.hasImage(t) || t.startsWith("📎")) return null
+        while (messages.size > i) messages.removeAt(messages.size - 1)
+        if (messages.isEmpty()) clearCurrent() else {
+            persist()
+            for (l in listeners) l.onChanged()
+        }
+        return t
     }
 
     /** Ответить ещё раз на последний текстовый вопрос. */

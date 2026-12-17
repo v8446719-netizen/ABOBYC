@@ -12,26 +12,6 @@ import java.util.Locale
 
 // ---------- Настройки: главная ----------
 
-fun Pages.settingsPage(): View {
-    val col = vbox()
-    col.addView(group(
-        menuRow("palette", "Оформление", "Темы, фон · сейчас: " + C.themes[prefs.theme.coerceIn(0, C.themes.size - 1)].name) { a.push("Оформление") { themePage() } },
-        menuRow("mic", "Распознавание речи", "Шумоподавление, время ожидания, слово вызова") { a.push("Распознавание речи") { recognitionPage() } },
-        menuRow("volume", "Голос и озвучка", "Голоса, скорость, проверка") { a.push("Голос и озвучка") { voicePage() } },
-        menuRow("sparkle", "ИИ", Ai.byId(prefs.aiProv).name + (if (prefs.ai) "" else " · выключен")) { a.push("ИИ") { aiPage() } }
-    ))
-    col.addView(group(
-        menuRow("globe", "Город для погоды", if (prefs.city.isEmpty()) "Не задан" else prefs.city) {
-            inputDialog("Город для погоды", "Например: Самара", prefs.city) {
-                prefs.city = it
-                a.refreshTop()
-            }
-        },
-        menuRow("download", "Обновление приложения", "Проверить новую версию") { checkUpdate(true) }
-    ))
-    return col
-}
-
 // ---------- Оформление ----------
 
 fun Pages.themePage(): View {

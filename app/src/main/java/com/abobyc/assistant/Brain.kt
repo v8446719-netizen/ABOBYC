@@ -148,6 +148,14 @@ object Brain {
     private fun work(ctx: Context, prefs: Prefs, raw: String, history: List<Msg>, say: (String) -> Unit): String {
         val dr = Imgs.matchDraw(raw)
         if (dr != null) return drawImage(ctx, prefs, dr, say)
+        val ca = ChatAssist.match(raw)
+        if (ca != null) {
+            val fg0 = AbobycAccess.inst?.foreground() ?: ""
+            val explicit = Regex("сообщени|последн|письм|смс", RegexOption.IGNORE_CASE).containsMatchIn(raw)
+            if ((fg0.isNotEmpty() && fg0 != ctx.packageName) || explicit) return ChatAssist.run(ctx, prefs, ca, say)
+        }
+        val gm = Gram.match(raw)
+        if (gm != null) return Gram.run(ctx, prefs, gm, say)
         val text = Extras.reorder(raw)
         var quick: String? = null
         if (Extras.handle(ctx, text) { quick = it }) return quick ?: ""
