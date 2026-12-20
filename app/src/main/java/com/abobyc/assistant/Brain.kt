@@ -150,9 +150,9 @@ object Brain {
         if (dr != null) return drawImage(ctx, prefs, dr, say)
         val ca = ChatAssist.match(raw)
         if (ca != null) {
-            val fg0 = AbobycAccess.inst?.foreground() ?: ""
+            val accx = AbobycAccess.inst
             val explicit = Regex("сообщени|последн|письм|смс", RegexOption.IGNORE_CASE).containsMatchIn(raw)
-            if ((fg0.isNotEmpty() && fg0 != ctx.packageName) || explicit) return ChatAssist.run(ctx, prefs, ca, say)
+            if (explicit || (accx != null && !accx.ownFront())) return ChatAssist.run(ctx, prefs, ca, say)
         }
         val gm = Gram.match(raw)
         if (gm != null) return Gram.run(ctx, prefs, gm, say)
@@ -188,6 +188,7 @@ object Brain {
 
     /** Когда обычный разбор может ошибиться и лучше спросить ИИ. */
     private fun risky(acts: List<Act>): Boolean {
+        if (acts.size == 2 && acts[0].kind == "OPEN" && acts[1].kind == "CLICK") return false
         if (acts.any { it.kind == "OPEN_CHAT" || it.kind == "PICK" || it.kind == "SEND" || it.kind == "AGENT" }) return false
         if (acts.size >= 2 && acts.any { uiKinds.contains(it.kind) }) return true
         for (a in acts) {
@@ -197,16 +198,26 @@ object Brain {
     }
 
     /** Кратко о том, что на экране: помогает ИИ понять «нажми на первый чат», «выйди из чата». */
-    private fun screenContext(ctx: Context, prefs: Prefs, text: String): String {
+    private fun screenContext(ctx: Context, prefs: Prefs): String {
         if (!prefs.visualControl) return ""
-        if (!Regex("чат|нажми|выбери|здесь|тут|этом|экран|кнопк|вкладк|профил|подпис|напиши|отправь", RegexOption.IGNORE_CASE).containsMatchIn(text)) return ""
         val acc = AbobycAccess.inst ?: return ""
         return try {
-            val fg = acc.foreground()
-            if (fg.isEmpty() || fg == ctx.packageName) return ""
-            val labels = acc.nodes().map { it.label.trim() }.filter { it.length in 2..60 }.distinct().take(25)
-            if (labels.isEmpty()) return ""
-            "Экран: открыто приложение «" + Exec.labelOf(ctx, fg) + "». Видно: " + labels.joinToString(" | ")
+            val lv = AbobycAccess.live
+            val now = System.currentTimeMillis()
+            val own = acc.ownFront()
+            var pkg = ""
+            var labels: List<String> = emptyList()
+            if (!own) {
+                pkg = acc.foreground()
+                val fresh = lv != null && lv.pkg == pkg && now - lv.at < 6000L
+                labels = if (fresh && lv != null) lv.labels else acc.nodes(120).map { it.label.trim() }.filter { it.length in 2..70 }.distinct().take(45)
+            } else if (lv != null && now - lv.at < 180000L) {
+                pkg = lv.pkg
+                labels = lv.labels
+            }
+            if (pkg.isEmpty() || labels.isEmpty()) return ""
+            val head = if (own) "Экран: сейчас открыт чат ABOBYC, команды выполняются в приложении «" else "Экран: открыто приложение «"
+            head + Exec.labelOf(ctx, pkg) + "». Видно: " + labels.take(45).joinToString(" | ")
         } catch (e: Exception) {
             ""
         }
@@ -219,17 +230,24 @@ object Brain {
         if (end > 0 && history[end - 1].role == "u" && history[end - 1].text == text) end--
         for (i in maxOf(0, end - 8) until end) hist.add(history[i])
         Ai.apps = Exec.appLabels(ctx)
-        val sc = screenContext(ctx, prefs, text)
+        val sc = screenContext(ctx, prefs)
         val user = if (sc.isEmpty()) text else text + "\n\n[" + sc + "]"
         val r = Ai.complete(prefs, Ai.system(prefs), hist, user, null, if (soft) 30000L else 80000L)
         val txt = r.first ?: return if (soft) null else "⚠ " + (r.second ?: "ИИ не ответил")
         val res = Ai.parsePlanPublic(txt)
         if (res.actions.isEmpty()) {
-            if (res.reply.isNotEmpty()) return res.reply
+            if (res.reply.isNotEmpty()) return fitStyle(prefs, res.reply)
             return if (soft) null else "Не знаю, что ответить."
         }
         if (res.reply.isNotEmpty()) say(res.reply)
         return runList(ctx, prefs, res.actions, res.reply, say)
+    }
+
+    /** «Коротко»: не больше двух предложений, даже если модель разговорилась. */
+    private fun fitStyle(prefs: Prefs, s: String): String {
+        if (prefs.replyStyle != 0 || s.length <= 220) return s
+        val parts = Regex("(?<=[.!?…])\\s+").split(s.trim())
+        return if (parts.size <= 2) s else parts.take(2).joinToString(" ")
     }
 
     private fun viaAi(ctx: Context, prefs: Prefs, text: String, history: List<Msg>, say: (String) -> Unit): String =
@@ -293,7 +311,7 @@ object Brain {
                 val acc = AbobycAccess.inst
                 if (slow.contains(a.kind)) {
                     if (acc != null) {
-                        acc.settle(if (a.kind == "OPEN") 3500L else 1800L, 500L)
+                        acc.settle(if (a.kind == "OPEN") 600L else 1600L, if (a.kind == "OPEN") 250L else 350L)
                     } else {
                         Thread.sleep(1600)
                     }

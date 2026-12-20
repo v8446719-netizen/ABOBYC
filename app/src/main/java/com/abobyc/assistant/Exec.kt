@@ -66,8 +66,18 @@ object Exec {
 
     private var torchOn = false
 
+    private val needOther = setOf("CLICK", "PICK", "OPEN_CHAT", "TYPE", "SEND", "SCROLL")
+
     fun run(ctx: Context, a: Act): Res {
         return try {
+            val acc0 = AbobycAccess.inst
+            val needs = needOther.contains(a.kind) ||
+                (a.kind == "NAV" && a.arg == "back") ||
+                ((a.kind == "MSG" || a.kind == "MSG_DRAFT") && a.app.isBlank())
+            // Команда пришла из чата ABOBYC: действовать нужно в приложении, которое было открыто до него
+            if (needs && acc0 != null && acc0.ownFront() && !acc0.leaveOwn()) {
+                return Res(false, "Откройте нужное приложение: ABOBYC сейчас на экране")
+            }
             inner(ctx, a)
         } catch (e: Exception) {
             Res(false, "Ошибка: " + (e.message ?: e.javaClass.simpleName))
@@ -283,8 +293,11 @@ object Exec {
 
             "CLICK" -> {
                 val acc = AbobycAccess.inst ?: return needAccess(ctx)
-                for (v in clickVariants(a.arg)) {
-                    if (acc.clickText(v)) return Res(true, "Нажал «" + a.arg + "»")
+                for (attempt in 0 until 2) {
+                    for (v in AbobycAccess.variants(a.arg)) {
+                        if (acc.clickText(v)) return Res(true, "Нажал «" + a.arg + "»")
+                    }
+                    if (attempt == 0) acc.settle(1200L, 250L)
                 }
                 return Res(false, "Не нашёл на экране «" + a.arg + "»")
             }
@@ -313,7 +326,7 @@ object Exec {
                 val words = (a.arg + " " + a.arg2).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
                 var who = a.arg
                 var body = a.arg2
-                if (a.kind == "SMS" || body.isBlank() || Contacts.find(ctx, who) == null) {
+                if (a.kind == "SMS" || body.isBlank() || (a.app.isBlank() && Contacts.find(ctx, who) == null)) {
                     val sp = Contacts.split(ctx, words)
                     who = sp.who
                     body = sp.rest
@@ -486,6 +499,14 @@ object Exec {
     }
 
     /** Названия всех установленных приложений (для подсказки ИИ). */
+    fun appNames(ctx: Context): List<String> {
+        return try {
+            apps(ctx).map { it.label }.distinct()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     fun appLabels(ctx: Context): String {
         return try {
             apps(ctx).map { it.label }.distinct().sorted().take(220).joinToString(", ")
@@ -521,6 +542,12 @@ object Exec {
         val li = ctx.packageManager.getLaunchIntentForPackage(f.second) ?: return Res(false, "Не могу запустить «" + f.first + "»")
         start(ctx, li)
         Messenger.remember(f.second)
+        val acc = AbobycAccess.inst
+        if (acc != null && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            // ждём, пока приложение действительно появится на экране
+            acc.waitForeground(f.second, 4500L)
+            acc.settle(1600L, 260L)
+        }
         return Res(true, "Открыл " + f.first)
     }
 

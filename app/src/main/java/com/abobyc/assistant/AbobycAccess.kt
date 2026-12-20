@@ -63,6 +63,84 @@ class AbobycAccess : AccessibilityService() {
         var fgPkg = ""
 
         fun norm(s: String): String = s.lowercase().replace('ё', 'е').replace(Regex("[^a-zа-я0-9]"), "")
+
+        /** Живой снимок экрана чужого приложения: обновляется сам при каждом изменении. */
+        class Live(val pkg: String, val labels: List<String>, val at: Long)
+
+        @Volatile
+        var live: Live? = null
+
+        fun tokens(s: String): List<String> =
+            s.lowercase().replace('ё', 'е').split(Regex("[^a-zа-я0-9]+")).filter { it.isNotEmpty() && (it.length > 1 || it[0].isDigit()) }
+
+        private fun lev(a: String, b: String): Int {
+            if (a == b) return 0
+            val d = IntArray(b.length + 1) { it }
+            for (i in 1..a.length) {
+                var prev = d[0]
+                d[0] = i
+                for (j in 1..b.length) {
+                    val tmp = d[j]
+                    d[j] = minOf(d[j] + 1, d[j - 1] + 1, prev + (if (a[i - 1] == b[j - 1]) 0 else 1))
+                    prev = tmp
+                }
+            }
+            return d[b.length]
+        }
+
+        private fun sameTok(x: String, y: String): Boolean {
+            if (x == y) return true
+            if (x.length >= 5 && y.length >= 5 && lev(x, y) <= 1) return true
+            if (x.length >= 7 && y.length >= 7 && lev(x, y) <= 2) return true
+            return false
+        }
+
+        fun sameWord(x: String, y: String): Boolean = sameTok(x, y)
+
+        /** Какая доля слов подписи встречается в тексте. 0..1 */
+        fun coverage(label: String, text: String): Float {
+            val lt = tokens(label)
+            if (lt.isEmpty()) return 0f
+            val tt = ArrayList(tokens(text))
+            var hit = 0
+            for (x in lt) {
+                val k = tt.indexOfFirst { sameTok(x, it) }
+                if (k >= 0) {
+                    hit++
+                    tt.removeAt(k)
+                }
+            }
+            return hit.toFloat() / lt.size.toFloat()
+        }
+
+        /** Доля слов запроса, найденных в подписи (с опечатками и «ошибками слуха»). 0..1 */
+        fun tokenRatio(q: String, label: String): Float {
+            val a = tokens(q)
+            val b = ArrayList(tokens(label))
+            if (a.isEmpty() || b.isEmpty()) return 0f
+            var hit = 0
+            for (x in a) {
+                val k = b.indexOfFirst { sameTok(x, it) }
+                if (k >= 0) {
+                    hit++
+                    b.removeAt(k)
+                }
+            }
+            val denom = maxOf(a.size, tokens(label).size)
+            return hit.toFloat() / denom.toFloat()
+        }
+
+        /** Варианты названия для поиска на экране: «50 на 50» = «50/50», без начального «с». */
+        fun variants(q0: String): List<String> {
+            val q = q0.trim()
+            val num = q.replace(Regex("(\\d+)\\s*(?:на|из|/)\\s*(\\d+)"), "$1/$2")
+            val out = LinkedHashSet<String>()
+            out.add(q)
+            out.add(num)
+            out.add(num.replace(Regex("^(?:с|со)\\s+", RegexOption.IGNORE_CASE), ""))
+            out.add(q.replace(Regex("^(?:с|со)\\s+", RegexOption.IGNORE_CASE), ""))
+            return out.filter { it.isNotBlank() }
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -72,14 +150,56 @@ class AbobycAccess : AccessibilityService() {
         inst = this
     }
 
+    private val liveThread = android.os.HandlerThread("abobyc-live").also { it.start() }
+    private val liveHandler = Handler(liveThread.looper)
+    private val liveRun = Runnable { snapLive() }
+
+    private fun transient(p: String): Boolean =
+        p.contains("systemui") || p.contains("inputmethod") || p == "android" || p.contains("permissioncontroller")
+
+    private fun snapLive() {
+        try {
+            if (!Prefs(applicationContext).visualControl) return
+            val root = rootInActiveWindow ?: return
+            val p = root.packageName?.toString() ?: return
+            if (p == packageName || p.contains("systemui") || p.contains("inputmethod")) return
+            val list = ArrayList<ANode>()
+            walk(root, 0, list, 140)
+            val labels = ArrayList<String>()
+            for (n in list) {
+                val t = n.label.trim()
+                if (t.length in 2..70 && !labels.contains(t)) labels.add(t)
+                if (labels.size >= 60) break
+            }
+            live = Live(p, labels, System.currentTimeMillis())
+        } catch (e: Throwable) {
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         lastEvent = System.currentTimeMillis()
+        val et = e.eventType
+        if (et == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || et == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pk = e.packageName?.toString() ?: ""
+            if (pk.isNotEmpty() && pk != packageName && !pk.contains("systemui") && !pk.contains("inputmethod")) {
+                liveHandler.removeCallbacks(liveRun)
+                liveHandler.postDelayed(liveRun, 300L)
+            }
+        }
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val p = e.packageName?.toString() ?: return
-            if (p.contains("systemui") || p.contains("inputmethod") || p == packageName) return
+            if (transient(p) || p == packageName) return
             fgPkg = p
             IslandRules.onForeground(applicationContext, p)
+            // через мгновение сверяем с тем, что реально на экране (диалоги и окна могли ввести в заблуждение)
+            liveHandler.postDelayed({
+                val real = foreground()
+                if (real.isNotEmpty() && !transient(real) && real != fgPkg) {
+                    fgPkg = real
+                    IslandRules.onForeground(applicationContext, real)
+                }
+            }, 400L)
         }
     }
 
@@ -104,7 +224,30 @@ class AbobycAccess : AccessibilityService() {
         val r = rootInActiveWindow
         val p = r?.packageName?.toString()
         if (p != null && p != packageName && !p.contains("inputmethod")) return p
-        return fgPkg
+        return ""
+    }
+
+    /** На экране сейчас само ABOBYC. */
+    fun ownFront(): Boolean = rootInActiveWindow?.packageName?.toString() == packageName
+
+    /** Последнее чужое приложение, которое было на экране. */
+    fun lastForeignPkg(): String = fgPkg
+
+    /** Если на экране ABOBYC — сворачивает его и ждёт, пока появится прошлое приложение. */
+    fun leaveOwn(maxMs: Long = 3000L): Boolean {
+        if (!ownFront()) return true
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        val a = MainActivity.cur
+        if (a != null) a.runOnUiThread { a.moveTaskToBack(true) } else performGlobalAction(GLOBAL_ACTION_HOME)
+        val end = System.currentTimeMillis() + maxMs
+        while (System.currentTimeMillis() < end) {
+            Thread.sleep(70)
+            if (!ownFront() && foreground().isNotEmpty()) {
+                settle(1400L, 240L)
+                return true
+            }
+        }
+        return !ownFront()
     }
 
     /** Все видимые элементы текущего окна. Пусто, если открыто само ABOBYC. */
@@ -203,6 +346,10 @@ class AbobycAccess : AccessibilityService() {
                 else if (ns.contains(nq)) sc = 80 - minOf(30, (ns.length - nq.length) / 2)
                 else if (nq.length >= 4 && nq.contains(ns) && ns.length >= 4) sc = 60
                 else if (nq.length >= 4) sc = Fuzzy.scoreStem(q, s) - 25
+                if (sc < 55 && nq.length >= 6) {
+                    val tr = tokenRatio(q, s)
+                    if (tr >= 0.6f) sc = maxOf(sc, (tr * 90f).toInt())
+                }
                 if (n.clickable) sc += 3
                 if (sc > bestScore) {
                     bestScore = sc

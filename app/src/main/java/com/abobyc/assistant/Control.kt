@@ -235,6 +235,7 @@ object Messenger {
         val out = ArrayList<String>()
         out.add(shown)
         if (AbobycAccess.norm(who) != AbobycAccess.norm(shown)) out.add(who)
+        for (v in AbobycAccess.variants(who)) out.add(v)
         val w = shown.split(" ").filter { it.length >= 2 }
         if (w.size > 1) out.add(w[0])
         return out.distinct()
@@ -250,11 +251,24 @@ object Messenger {
         ctx.startActivity(li)
         remember(pkg)
         acc.waitForeground(pkg, 7000L)
-        acc.settle(2500L)
+        acc.settle(2000L, 280L)
 
         // 2. Уже в нужном чате?
         var list = acc.nodes()
         if (list.isEmpty()) return Res(false, "Не вижу экран «" + label + "» (приложение не отдаёт содержимое)")
+        if (acc.firstEditable(list) == null) {
+            // быстрый путь: нужный чат уже виден в списке, поиск не нужен
+            var direct: ANode? = null
+            for (v in nameVariants(shown, who)) {
+                direct = acc.find(v, true, list)
+                if (direct != null) break
+            }
+            if (direct != null) {
+                acc.clickNode(direct)
+                acc.settle(1800L, 300L)
+                list = acc.nodes()
+            }
+        }
         var guard = 0
         while (guard < 3) {
             val ed = acc.firstEditable(list)
@@ -351,6 +365,7 @@ object Agent {
         cancel = false
         val acc = AbobycAccess.inst ?: return Res(false, "Включите службу доступности ABOBYC (Профиль → Разрешения Android)")
         if (!prefs.ai) return Res(false, "Для сложных действий нужен ИИ: включите его в настройках")
+        if (acc.ownFront() && !acc.leaveOwn()) return Res(false, "Откройте нужное приложение: ABOBYC сейчас на экране")
         val hist = StringBuilder()
         var lastTyped = ""
         var step = 0
@@ -458,15 +473,18 @@ object ScreenHelp {
     fun run(ctx: Context, prefs: Prefs, text: String, say: (String) -> Unit): String {
         val s = AbobycAccess.inst ?: return "Включите ABOBYC в «Специальных возможностях» телефона (Профиль → Разрешения Android)."
         if (!prefs.ai) return "Включите ИИ в настройках — без него я не смогу понять экран."
-        val own = s.rootInActiveWindow?.packageName?.toString() == s.packageName
-        if (own) {
-            say("Откройте нужный экран, смотрю через 5 секунд")
-            Thread.sleep(5000)
+        if (s.ownFront()) {
+            say("Перехожу в предыдущее приложение…")
+            if (!s.leaveOwn(3500L)) {
+                say("Откройте нужный экран, смотрю через 5 секунд")
+                Thread.sleep(5000)
+            }
         }
-        s.settle(600L)
+        s.settle(500L, 200L)
         val tx = s.screenText(4500)
         var img: String? = null
-        if (prefs.shareScreen && Build.VERSION.SDK_INT >= 30) {
+        val visual = Regex("картин|фото|рисун|изображ|график|схем|видишь|выглядит|цвет", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        if (prefs.shareScreen && Build.VERSION.SDK_INT >= 30 && (tx.length < 80 || visual)) {
             val lock = Object()
             var done = false
             s.screenshot { b ->

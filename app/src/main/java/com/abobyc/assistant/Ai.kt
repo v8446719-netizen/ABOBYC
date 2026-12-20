@@ -106,6 +106,34 @@ object Ai {
             "Бесплатный ключ, очень быстрый"
         ),
         Provider(
+            "llm7", "Без ключа (LLM7)",
+            "https://api.llm7.io/v1/chat/completions",
+            listOf("gpt-oss:20b", "mistral-nemo", "codestral-latest"), false,
+            "https://token.llm7.io",
+            "Бесплатно без регистрации (до 10 запросов в минуту), токен на token.llm7.io увеличивает лимит"
+        ),
+        Provider(
+            "github", "GitHub Models",
+            "https://models.github.ai/inference/chat/completions",
+            listOf("openai/gpt-4.1-mini", "openai/gpt-4.1", "meta/llama-3.3-70b-instruct"), true,
+            "https://github.com/settings/tokens",
+            "Бесплатно с токеном GitHub (право models:read)"
+        ),
+        Provider(
+            "siliconflow", "SiliconFlow",
+            "https://api.siliconflow.com/v1/chat/completions",
+            listOf("Qwen/Qwen3-8B", "Qwen/Qwen2.5-7B-Instruct", "THUDM/glm-4-9b-chat"), true,
+            "https://cloud.siliconflow.com/account/ak",
+            "Есть бесплатные модели (нужна регистрация)"
+        ),
+        Provider(
+            "hf", "Hugging Face",
+            "https://router.huggingface.co/v1/chat/completions",
+            listOf("openai/gpt-oss-20b", "Qwen/Qwen3-8B"), true,
+            "https://huggingface.co/settings/tokens",
+            "Бесплатный токен, есть ежемесячный бесплатный лимит"
+        ),
+        Provider(
             "zai", "Z.ai (GLM Flash)",
             "https://api.z.ai/api/paas/v4/chat/completions",
             listOf("glm-4.7-flash", "glm-4.5-flash"), true,
@@ -170,9 +198,9 @@ object Ai {
             else -> sb.append("Отвечай на том языке, на котором пишет пользователь (по умолчанию по-русски). ")
         }
         when (prefs.replyStyle) {
-            0 -> sb.append("Коротко и по делу (1–3 предложения, пока не просят подробнее). ")
-            2 -> sb.append("Подробно и по порядку: объясняй, приводи примеры, при необходимости списки. ")
-            else -> sb.append("Понятно и по делу (2–5 предложений, списком если так яснее). ")
+            0 -> sb.append("СТИЛЬ ОТВЕТА: очень коротко — одно-два предложения, без вступлений и списков, пока пользователь не попросит подробнее. ")
+            2 -> sb.append("СТИЛЬ ОТВЕТА: подробно — развёрнуто, 8–15 предложений, с объяснением, примерами и списками. ")
+            else -> sb.append("СТИЛЬ ОТВЕТА: обычный — 3–5 предложений, ясно и по делу. ")
         }
         sb.append("Если пользователь просит что-то сделать на телефоне — верни действия. ")
         sb.append("Отвечай ТОЛЬКО одним JSON-объектом, без текста вне JSON:\n")
@@ -205,6 +233,13 @@ object Ai {
         sb.append("10) Удалить сообщения или что-то выбрать долгим нажатием — AGENT с целью, например: «В открытом чате долгим нажатием выбери последнее сообщение, нажми Удалить и подтверди».\n")
         if (apps.isNotEmpty()) sb.append("Установленные приложения: ").append(apps.take(1800)).append("\n")
         sb.append("Для фактов и знаний отвечай сам в reply. Не придумывай kind вне списка.")
+        sb.append("\nНАПОМИНАНИЕ: поле reply — ").append(
+            when (prefs.replyStyle) {
+                0 -> "одно-два коротких предложения."
+                2 -> "подробный развёрнутый ответ."
+                else -> "3–5 предложений."
+            }
+        )
         return sb.toString()
     }
 
@@ -235,6 +270,146 @@ object Ai {
 
     /** Сервисы, которые недавно отказали из-за очереди: их спрашиваем в последнюю очередь. */
     private val cool = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    class Health {
+        @Volatile var okAt = 0L
+        @Volatile var lat = 0L
+        @Volatile var failAt = 0L
+        @Volatile var fails = 0
+        @Volatile var deadUntil = 0L
+        @Volatile var err = ""
+    }
+
+    private val health = java.util.concurrent.ConcurrentHashMap<String, Health>()
+
+    private fun h(id: String): Health {
+        var x = health[id]
+        if (x == null) {
+            x = Health()
+            health[id] = x
+        }
+        return x
+    }
+
+    private fun markOk(id: String, lat: Long) {
+        val x = h(id)
+        x.okAt = System.currentTimeMillis()
+        x.lat = lat
+        x.fails = 0
+        x.deadUntil = 0L
+        x.err = ""
+    }
+
+    private fun markFail(id: String, code: Int, needsKey: Boolean, err: String) {
+        val x = h(id)
+        val now = System.currentTimeMillis()
+        x.failAt = now
+        x.fails++
+        x.err = err
+        // неверный ключ или нет денег: не мешаем 30 минут
+        if (needsKey && (code == 401 || code == 402 || code == 403)) x.deadUntil = now + 30L * 60L * 1000L
+        else if (code == -1) x.deadUntil = maxOf(x.deadUntil, now + 2L * 60L * 1000L)
+    }
+
+    /** Строки состояния сервисов для настроек. */
+    fun healthLines(prefs: Prefs): List<String> {
+        val now = System.currentTimeMillis()
+        val out = ArrayList<String>()
+        for (p in providers) {
+            if (p.id == "custom" || p.id == "local") continue
+            val key = prefs.keyFor(p.id).isNotBlank()
+            val x = health[p.id]
+            val st = when {
+                p.needsKey && !key -> "нет ключа"
+                x == null -> "не проверялся"
+                x.deadUntil > now -> "не работает: " + x.err
+                x.okAt > 0 && x.okAt >= x.failAt -> "работает · " + String.format(java.util.Locale.US, "%.1f", x.lat / 1000.0) + " с"
+                x.failAt > 0 -> "ошибка: " + x.err
+                else -> "не проверялся"
+            }
+            out.add(p.name + " — " + st)
+        }
+        return out
+    }
+
+    /** Проверка всех доступных сервисов разом. Вызывать из фонового потока. */
+    fun testAll(prefs: Prefs): List<String> {
+        val list = providers.filter { it.id != "custom" && it.id != "local" && (!it.needsKey || prefs.keyFor(it.id).isNotBlank()) }
+        val res = arrayOfNulls<String>(list.size)
+        val threads = ArrayList<Thread>()
+        for ((i, p) in list.withIndex()) {
+            val t = Thread {
+                val t0 = System.currentTimeMillis()
+                val r = try {
+                    callProvider(prefs, p, false, true, "Отвечай одним словом.", emptyList(), "Скажи: ок", null)
+                } catch (e: Exception) {
+                    Pair(null, p.name + ": ошибка")
+                }
+                val sec = (System.currentTimeMillis() - t0) / 1000.0
+                res[i] = if (r.first != null) "✓ " + p.name + " · " + String.format(java.util.Locale.US, "%.1f", sec) + " с"
+                else "✗ " + (r.second ?: p.name).take(110)
+            }
+            threads.add(t)
+            t.start()
+        }
+        for (t in threads) t.join(30000L)
+        return res.map { it ?: "✗ не ответил вовремя" }
+    }
+
+    @Volatile
+    private var lastHttp = 0L
+
+    private fun localSystem(prefs: Prefs): String {
+        val who = if (prefs.name.isNotEmpty()) " Пользователя зовут " + prefs.name + "." else ""
+        val len = when (prefs.replyStyle) {
+            0 -> "Отвечай очень коротко: 1–2 предложения."
+            2 -> "Отвечай подробно."
+            else -> "Отвечай понятно, 2–4 предложения."
+        }
+        return "Ты — ABOBYC, дружелюбный голосовой помощник на телефоне. Отвечай по-русски." + who + " " + len +
+            " Не придумывай действия и не пиши JSON — только текст ответа."
+    }
+
+    /** Проверка связи: что вообще доступно с этого телефона. */
+    fun netCheck(): List<String> {
+        val out = ArrayList<String>()
+        val targets = listOf(
+            "Интернет (Cloudflare)" to "https://cloudflare.com/cdn-cgi/trace",
+            "Pollinations" to "https://text.pollinations.ai/models",
+            "LLM7" to "https://api.llm7.io/v1/models",
+            "Groq" to "https://api.groq.com/openai/v1/models"
+        )
+        for ((name, url) in targets) {
+            val t0 = System.currentTimeMillis()
+            try {
+                val r = Net.get(url, 8000)
+                val sec = (System.currentTimeMillis() - t0) / 1000.0
+                out.add("✓ " + name + " · " + String.format(java.util.Locale.US, "%.1f", sec) + " с (код " + r.code + ")")
+            } catch (e: Exception) {
+                out.add("✗ " + name + " — " + NetErr.explain(e))
+            }
+        }
+        return out
+    }
+
+    /** Подробная проверка локального сервера (Termux). */
+    fun testLocal(prefs: Prefs): String {
+        val base = localBase(prefs)
+        val health = base.substringBefore("/v1").trimEnd('/') + "/health"
+        try {
+            val r = Net.get(health, 2000)
+            if (r.code == 503) return "Сервер запущен, но модель ещё загружается. Подождите минуту и повторите."
+        } catch (e: java.net.ConnectException) {
+            return "Сервер не запущен. В Termux выполните: bash ~/abobyc/termux/local-ai.sh start"
+        } catch (e: Exception) {
+            return "Нет ответа от " + health + ": " + NetErr.explain(e)
+        }
+        val t0 = System.currentTimeMillis()
+        val r = callProvider(prefs, providers[0], true, true, "Ответь одним словом.", emptyList(), "Скажи: привет", null)
+        val sec = (System.currentTimeMillis() - t0) / 1000.0
+        return if (r.first != null) "✓ Локальный ИИ отвечает за " + String.format(java.util.Locale.US, "%.1f", sec) + " с: «" + r.first!!.trim().take(60) + "»"
+        else "✗ " + (r.second ?: "ошибка")
+    }
 
     private val good = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val found = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<String>>>()
@@ -298,7 +473,17 @@ object Ai {
         }
     }
 
-    fun localBase(prefs: Prefs): String = prefs.localUrl.trim().ifEmpty { "http://127.0.0.1:8080/v1/chat/completions" }
+    fun localBase(prefs: Prefs): String = chatUrl(prefs.localUrl.trim().ifEmpty { "http://127.0.0.1:8080/v1/chat/completions" })
+
+    /** Приводит адрес к виду http://хост:порт/v1/chat/completions (понимает «127.0.0.1:8080» и адрес без /v1). */
+    fun chatUrl(u0: String): String {
+        var u = u0.trim().trimEnd('/')
+        if (u.isEmpty()) return u
+        if (!u.contains("://")) u = "http://" + u
+        if (u.endsWith("/chat/completions")) return u
+        if (!u.contains("/v1")) u += "/v1"
+        return u + "/chat/completions"
+    }
 
     /** Запущен ли локальный сервер (проверка кэшируется на 20 секунд). */
     fun localAlive(prefs: Prefs): Boolean {
@@ -315,7 +500,41 @@ object Ai {
     }
 
     /** Порядок попыток. needVision — только сервисы, которые понимают картинки. */
+    private val prio = listOf("gemini", "groq", "cerebras", "openrouter", "zai", "github", "hf", "siliconflow", "mistral", "nvidia", "deepseek", "llm7", "poll", "ovh", "kilo")
+
+    /** Автоматический порядок: сначала то, что недавно отвечало и быстрее, неработающее — в конец. */
+    private fun autoChain(prefs: Prefs, needVision: Boolean): List<Provider> {
+        val now = System.currentTimeMillis()
+        val out = ArrayList<Provider>()
+        if (byId(prefs.aiProv).id == "local" || (!needVision && prefs.useLocal && localAlive(prefs))) out.add(providers[0])
+        for (p in providers) {
+            if (p.id == "local" || out.any { it.id == p.id }) continue
+            if (p.id == "custom") {
+                if (prefs.aiProv == "custom" && prefs.aiUrl.isNotBlank()) out.add(p)
+                continue
+            }
+            if (p.needsKey && prefs.keyFor(p.id).isBlank()) continue
+            out.add(p)
+        }
+        val l = if (needVision) out.filter { it.vision.isNotEmpty() || it.id == "custom" } else out
+        val sel = byId(prefs.aiProv).id
+        val score = { p: Provider ->
+            val x = health[p.id]
+            var s = 700 + (prio.indexOf(p.id).let { if (it < 0) 20 else it }) * 10
+            if (x != null && x.okAt > 0 && x.okAt >= x.failAt && now - x.okAt < 1800000L) {
+                s = 100 + minOf(x.lat / 50L, 400L).toInt()
+            }
+            if (p.id == sel && (x == null || x.okAt >= x.failAt)) s -= 60
+            if ((cool[p.id] ?: 0L) > now) s += 5000
+            if (x != null && x.deadUntil > now) s += 20000
+            if (p.id == "local") s = -1000
+            s
+        }
+        return l.sortedBy { score(it) }
+    }
+
     private fun chain(prefs: Prefs, needVision: Boolean): List<Provider> {
+        if (prefs.aiAuto) return autoChain(prefs, needVision)
         val sel = byId(prefs.aiProv)
         val out = ArrayList<Provider>()
         if (!needVision && prefs.useLocal && sel.id != "local" && localAlive(prefs)) out.add(providers[0])
@@ -325,7 +544,7 @@ object Ai {
                 if (out.any { it.id == p.id } || p.id == "custom" || p.id == "local" || !p.needsKey) continue
                 if (prefs.keyFor(p.id).isNotBlank()) out.add(p)
             }
-            for (id in listOf("poll", "ovh", "kilo")) {
+            for (id in listOf("poll", "ovh", "llm7", "kilo")) {
                 if (out.none { it.id == id }) out.add(byId(id))
             }
         }
@@ -352,14 +571,15 @@ object Ai {
         prefs: Prefs, p: Provider, selected: Boolean, canWait: Boolean,
         system: String, history: List<Msg>, user: String, image: String?
     ): Pair<String?, String?> {
+        val t0 = System.currentTimeMillis()
         var url = when (p.id) {
             "local" -> localBase(prefs)
             "custom" -> prefs.aiUrl.trim()
             else -> p.url
         }
-        val key = prefs.keyFor(p.id).trim()
+        val key = prefs.keyFor(p.id).trim().ifEmpty { if (p.id == "llm7") "unused" else "" }
         if (url.isEmpty()) return Pair(null, "Укажите адрес сервера: Профиль → Настройки → ИИ.")
-        if (!url.endsWith("/chat/completions") && (p.id == "custom" || p.id == "local")) url = url.trimEnd('/') + "/chat/completions"
+        if (p.id == "custom" || p.id == "local") url = chatUrl(url)
         if (p.needsKey && key.isEmpty()) {
             return Pair(null, p.name + ": нужен ключ. Профиль → Настройки → ИИ.")
         }
@@ -375,6 +595,7 @@ object Ai {
             if (!models.contains("openai-fast")) models.add("openai-fast")
         } else if (selected && prefs.aiModel.isNotBlank()) {
             models.add(prefs.aiModel.trim())
+            models.addAll(p.models)
         } else {
             models.addAll(p.models)
         }
@@ -392,7 +613,7 @@ object Ai {
 
         // Без ключа длина запроса ограничена (у pollinations 16 000 знаков): лишнее обрезаем
         val cap = if (p.id == "poll") 14500 else 60000
-        val sys = system.take(cap / 2)
+        val sys = if (p.id == "local") localSystem(prefs) else system.take(cap / 2)
         val usr = user.take(if (p.id == "poll") 9000 else 30000)
         var left = cap - sys.length - usr.length - 300
         val used = ArrayList<Msg>()
@@ -400,7 +621,7 @@ object Ai {
             if (m.role != "u" && m.text.startsWith("⚠")) continue
             val t = Imgs.strip(m.text).lines().filter { !it.startsWith("🧠") }.joinToString("\n").trim().take(1500)
             if (t.isEmpty()) continue
-            if (t.length > left || used.size >= 12) break
+            if (t.length > left || used.size >= (if (p.id == "local") 4 else 12)) break
             left -= t.length
             used.add(0, Msg(m.role, t, m.ts))
         }
@@ -431,13 +652,21 @@ object Ai {
             var attempt = 0
             while (attempt < 2) {
                 attempt++
-                val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.4).toString()
+                val bo = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.4)
+                if (local) bo.put("max_tokens", 400)
+                val body = bo.toString()
                 val r = try {
                     Net.post(url, key, body, if (local) 90000 else if (p.needsKey) 40000 else 25000, if (local) 1500 else 8000)
                 } catch (e: Exception) {
-                    if (!local) cool[p.id] = System.currentTimeMillis() + 180000L
-                    return Pair(null, p.name + ": не ответил вовремя")
+                    val why = NetErr.explain(e)
+                    Log.add("ai " + p.id + ": " + e.toString())
+                    if (!local) {
+                        cool[p.id] = System.currentTimeMillis() + 180000L
+                        markFail(p.id, -1, p.needsKey, why)
+                    }
+                    return Pair(null, p.name + ": " + why)
                 }
+                lastHttp = System.currentTimeMillis()
                 if (r.code in 200..299) {
                     try {
                         val c = JSONObject(r.text).getJSONArray("choices").getJSONObject(0)
@@ -447,6 +676,7 @@ object Ai {
                             break
                         }
                         if (image == null) good[p.id] = model
+                        markOk(p.id, System.currentTimeMillis() - t0)
                         return Pair(c, null)
                     } catch (e: Exception) {
                         lastErr = p.name + ": непонятный ответ"
@@ -459,6 +689,7 @@ object Ai {
                     continue
                 }
                 lastErr = errText(r, p)
+                markFail(p.id, r.code, p.needsKey, lastErr)
                 if (r.code == 402 || r.code == 429 || r.code in 500..599) {
                     cool[p.id] = System.currentTimeMillis() + (if (r.retry > 0) r.retry * 1000L else 40000L)
                 }
@@ -478,7 +709,8 @@ object Ai {
         val q = LinkedBlockingQueue<Triple<Int, String?, String?>>()
         var started = 0
         var finished = 0
-        val deadline = System.currentTimeMillis() + maxMs
+        val begin = System.currentTimeMillis()
+        val deadline = begin + maxMs
         if (abort) return Pair(null, "Остановлено")
         fun launch(i: Int) {
             started++
@@ -496,7 +728,7 @@ object Ai {
         var lastErr: String? = null
         while (finished < started || started < list.size) {
             if (System.currentTimeMillis() > deadline || abort) break
-            val wait = if (started < list.size) 3500L else 3000L
+            val wait = if (started < list.size) 2500L else 2500L
             val r = q.poll(wait, TimeUnit.MILLISECONDS)
             if (r == null) {
                 if (started < list.size) launch(started)
@@ -512,7 +744,11 @@ object Ai {
             lastErr = r.third
             if (started < list.size) launch(started)
         }
-        return Pair(null, (lastErr ?: "ИИ не ответил") + " Подождите минуту или добавьте бесплатный ключ: Профиль → Настройки → ИИ.")
+        if (lastHttp < begin) {
+            // ни один сервис не вернул даже HTTP-ответа: проблема со связью
+            return Pair(null, "Нет связи с ИИ-сервисами (" + (lastErr ?: "нет ответа за " + (maxMs / 1000) + " с") + "). Проверьте интернет и VPN, затем Настройки → ИИ → «Проверить все сервисы».")
+        }
+        return Pair(null, (lastErr ?: "Ни один сервис не успел ответить") + " Подождите минуту или добавьте бесплатный ключ: Профиль → Настройки → ИИ.")
     }
 
     fun parsePlanPublic(content: String): AiResult = parsePlan(content)

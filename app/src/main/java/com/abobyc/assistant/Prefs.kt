@@ -72,15 +72,19 @@ class Prefs(ctx: Context) {
     }
 
     /** Ключ для каждого сервиса хранится отдельно. */
+    /** Ключ без пробелов, кавычек, слова Bearer и нелатинских символов (из-за них сервис «не отвечает»). */
+    fun cleanKey(s: String): String =
+        s.trim().replace(Regex("^(?i)bearer\\s+"), "").replace(Regex("[\\s\"'«»“”‘’]"), "").filter { it.code in 33..126 }
+
     fun keyFor(id: String): String {
         val v = sp.getString("key_$id", null)
-        if (v != null) return v
-        if (id == legacyId()) return sp.getString("aiKey", "") ?: ""
+        if (v != null) return cleanKey(v)
+        if (id == legacyId()) return cleanKey(sp.getString("aiKey", "") ?: "")
         return ""
     }
 
     fun setKey(id: String, v: String) {
-        sp.edit().putString("key_$id", v.trim()).apply()
+        sp.edit().putString("key_$id", cleanKey(v)).apply()
     }
 
     /** Если выбранный сервис занят или упал, пробовать остальные, где есть ключ. */
@@ -289,6 +293,21 @@ class Prefs(ctx: Context) {
     var confirmSend: Boolean
         get() = bool("ask_before_send", true)
         set(v) = putB("ask_before_send", v)
+
+    /** Авто-выбор рабочего ИИ: сервисы проверяются по здоровью, неработающие пропускаются. */
+    var aiAuto: Boolean
+        get() = bool("ai_auto", true)
+        set(v) = putB("ai_auto", v)
+
+    /** Упрощённые анимации (меньше движения). */
+    var reduceMotion: Boolean
+        get() = bool("reduce_motion", false)
+        set(v) = putB("reduce_motion", v)
+
+    /** Лёгкая вибрация при нажатии кнопок. */
+    var haptics: Boolean
+        get() = bool("haptics", true)
+        set(v) = putB("haptics", v)
 
     /** Грамматика и перевод по команде («исправь ошибки», «переведи на английский»). */
     var gramOn: Boolean

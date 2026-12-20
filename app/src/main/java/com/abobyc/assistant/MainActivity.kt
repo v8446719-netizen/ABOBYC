@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        Fx.load(prefs)
         C.applyTheme(prefs.theme)
         window.statusBarColor = C.BG
         window.navigationBarColor = C.BG
@@ -97,6 +98,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        cur = this
         IslandRules.appVisible = true
         IslandService.inst?.evaluate()
         refreshTop()
@@ -110,6 +112,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (cur === this) cur = null
         for (e in stack) e.onClose?.invoke()
         super.onDestroy()
     }
@@ -217,8 +220,15 @@ class MainActivity : Activity() {
     private fun attach(v: View) {
         host.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
         v.alpha = 0f
-        v.translationX = dp(40).toFloat()
-        v.animate().alpha(1f).translationX(0f).setDuration(200).start()
+        if (Fx.reduce) {
+            v.animate().alpha(1f).setDuration(120).start()
+        } else {
+            v.translationX = dp(48).toFloat()
+            v.scaleX = 0.985f
+            v.scaleY = 0.985f
+            v.animate().alpha(1f).translationX(0f).scaleX(1f).scaleY(1f).setDuration(280)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+        }
         nav.visibility = View.GONE
     }
 
@@ -416,6 +426,11 @@ class MainActivity : Activity() {
 
     // ---------- экран чата ----------
 
+    companion object {
+        @Volatile
+        var cur: MainActivity? = null
+    }
+
     private var pendingPick: ((Uri?) -> Unit)? = null
     private val thumbs = LruCache<String, Bitmap>(8)
 
@@ -577,8 +592,12 @@ class MainActivity : Activity() {
     private fun actionIcon(name: String, active: Boolean, onClick: () -> Unit): View {
         val f = FrameLayout(this)
         f.setPadding(dp(9), dp(7), dp(9), dp(7))
-        f.addView(IconView(this, name, if (active) C.ACC1 else C.SUB), FrameLayout.LayoutParams(dp(17), dp(17)))
-        f.setOnClickListener { onClick() }
+        val ic = IconView(this, name, if (active) C.ACC1 else C.SUB)
+        f.addView(ic, FrameLayout.LayoutParams(dp(17), dp(17)))
+        f.setOnClickListener {
+            Fx.bounce(ic)
+            onClick()
+        }
         f.press()
         return f
     }
@@ -689,7 +708,7 @@ class MainActivity : Activity() {
     fun openChat() {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setBackgroundColor(C.BG)
+        col.background = Fx.glowBg()
 
         val head = LinearLayout(this)
         head.orientation = LinearLayout.HORIZONTAL
@@ -747,6 +766,7 @@ class MainActivity : Activity() {
         input.background = bg(C.CARD, dp(22), 1, C.LINE)
         val actionHolder = FrameLayout(this)
 
+        var lastIcon = ""
         fun setAction() {
             actionHolder.removeAllViews()
             val has = input.text.toString().isNotBlank() || attach != null
@@ -766,6 +786,10 @@ class MainActivity : Activity() {
                 }
             }
             actionHolder.addView(b, FrameLayout.LayoutParams(MATCH, MATCH))
+            if (icon != lastIcon) {
+                if (lastIcon.isNotEmpty()) Fx.pop(b)
+                lastIcon = icon
+            }
         }
 
         fun renderAttach() {
@@ -978,10 +1002,9 @@ class MainActivity : Activity() {
                 val cp = Confirm.pending
                 if (cp != null) msgs.addView(confirmCard(cp))
                 if (Dialogue.state == Dialogue.State.THINK && cp == null) {
-                    val t = tv("Думаю…", 13f, C.SUB)
-                    t.setPadding(dp(4), dp(6), 0, dp(6))
-                    pulse(t)
-                    msgs.addView(t)
+                    val dv = DotsView(this)
+                    dv.setPadding(dp(2), dp(4), 0, dp(4))
+                    msgs.addView(dv, LinearLayout.LayoutParams(WRAP, WRAP))
                 }
             }
             scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
@@ -1021,8 +1044,15 @@ class MainActivity : Activity() {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.gravity = Gravity.CENTER_HORIZONTAL
-        box.setPadding(dp(8), dp(30), dp(8), 0)
-        box.addView(LogoView(this, C.TEXT), LinearLayout.LayoutParams(dp(56), dp(56)))
+        box.setPadding(dp(8), dp(10), dp(8), 0)
+        val lw = FrameLayout(this)
+        val glow = View(this)
+        glow.background = Fx.halo(dp(80))
+        lw.addView(glow, FrameLayout.LayoutParams(dp(160), dp(160), Gravity.CENTER))
+        val lg = LogoView(this, C.TEXT)
+        Fx.breathe(lg)
+        lw.addView(lg, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
+        box.addView(lw, LinearLayout.LayoutParams(dp(160), dp(160)))
         val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val hello = when (h) {
             in 5..11 -> "Доброе утро"
@@ -1053,6 +1083,7 @@ class MainActivity : Activity() {
             c.background = bg(C.CARD, dp(20), 1, C.LINE)
             c.setOnClickListener { onChip(s) }
             c.press()
+            c.popIn(140L)
             val cl = LinearLayout.LayoutParams(WRAP, WRAP)
             cl.topMargin = dp(7)
             cl.gravity = Gravity.CENTER_HORIZONTAL
@@ -1125,8 +1156,15 @@ class MainActivity : Activity() {
         val lp = LinearLayout.LayoutParams(MATCH, WRAP)
         lp.topMargin = dp(5)
         row.layoutParams = lp
+        // свежее сообщение красиво «въезжает»; повторные перерисовки его не анимируют
+        if (System.currentTimeMillis() - m.ts < 4000L && !animated.contains(m.ts)) {
+            Fx.enter(row, mine)
+            host.postDelayed({ animated.add(m.ts) }, 700L)
+        }
         return row
     }
+
+    private val animated = HashSet<Long>()
 
     private fun textBubble(content: CharSequence, mine: Boolean, maxW: Int): TextView {
         val t = tv("", chatSp(), C.TEXT)

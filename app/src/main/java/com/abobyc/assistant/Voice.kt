@@ -51,6 +51,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
     private var peak = -100f
     private var loudFrames = 0
     private var level = 2
+    private var vocab: List<String> = emptyList()
 
     val isActive: Boolean get() = active
 
@@ -133,6 +134,11 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         floor = 0f
         peak = -100f
         loudFrames = 0
+        vocab = try {
+            Vocab.vocabulary(app)
+        } catch (e: Exception) {
+            emptyList()
+        }
         val myGen = ++gen
         mute()
         val r: SpeechRecognizer = try {
@@ -185,9 +191,18 @@ class Voice(private val ctx: Context, private val cb: Callback) {
             override fun onResults(results: Bundle?) {
                 if (myGen != gen || !active) return
                 val l = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val t = if (l != null && l.isNotEmpty()) l[0] else ""
                 val conf = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-                val c = if (conf != null && conf.isNotEmpty()) conf[0] else -1f
+                var idx = 0
+                if (l != null && l.size > 1 && !wakeMode) idx = Vocab.pick(l, conf, vocab)
+                var t = if (l != null && l.isNotEmpty()) l[idx] else ""
+                if (!wakeMode && t.isNotBlank()) {
+                    val sn = Vocab.snap(t, vocab)
+                    if (sn != t) {
+                        Log.add("слух: «" + t + "» → «" + sn + "»")
+                        t = sn
+                    }
+                }
+                val c = if (conf != null && idx < conf.size) conf[idx] else -1f
                 val why = if (wakeMode) (if (t.isBlank()) "пусто" else null) else judge(t, c)
                 if (why != null) {
                     Log.add("слух: пропустил «" + t + "» (" + why + ")")
@@ -217,7 +232,10 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 8)
+        if (Build.VERSION.SDK_INT >= 33 && vocab.isNotEmpty()) {
+            i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(vocab.filter { it.length <= 40 }.take(100)))
+        }
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
         if (prefs.onDevice) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         val sil = prefs.endSilenceMs.coerceIn(700, 3000).toLong()

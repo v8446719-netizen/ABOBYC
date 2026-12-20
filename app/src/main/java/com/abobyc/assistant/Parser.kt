@@ -45,6 +45,16 @@ object Parser {
         Regex("^(?:открой|запусти|зайди в)\\s+" + YT + "[,\\s]+(?:и\\s+)?(?:найди|найти|поищи|ищи|напиши|набери|введи)\\s+(?:там\\s+)?(.+)$", I),
         Regex("^" + YT + "[,\\s]+(?:найди|найти|поищи|ищи)\\s+(.+)$", I)
     )
+    private val APPTOK = "([a-zа-я0-9.+-]+)"
+    private val NAMEC = "(?:чат|диалог|переписку|беседу)\\s+(?:с\\s+(?!(?:кем|чем|кого)(?![а-я])))?"
+    private val chatMsgRes = listOf(
+        Regex("^(?:в|во|на)\\s+" + APPTOK + "[,\\s]+(?:открой|найди|зайди в|перейди в)\\s+" + NAMEC + "(.+?)\\s+и\\s+(?:напиши|отправь|скажи|пошли|набери)\\s+(?:ему\\s+|ей\\s+|им\\s+)?(.+)$", I),
+        Regex("^(?:открой|запусти|зайди в)\\s+" + APPTOK + "[,\\s]+(?:и\\s+)?(?:открой\\s+|найди\\s+|зайди в\\s+|перейди в\\s+)?" + NAMEC + "(.+?)\\s+и\\s+(?:напиши|отправь|скажи|пошли|набери)\\s+(?:ему\\s+|ей\\s+|им\\s+)?(.+)$", I)
+    )
+    private val chatOpenRes = listOf(
+        Regex("^(?:в|во|на)\\s+" + APPTOK + "[,\\s]+(?:открой|найди|зайди в|перейди в)\\s+" + NAMEC + "(.+)$", I),
+        Regex("^(?:открой|запусти|зайди в)\\s+" + APPTOK + "[,\\s]+(?:и\\s+)?(?:открой\\s+|найди\\s+|зайди в\\s+|перейди в\\s+)?" + NAMEC + "(.+)$", I)
+    )
     private val wikiRe = Regex("^(?:(?:найди|найти|поищи|открой)\\s+(?:мне\\s+)?(?:в|на)\\s+(?:википедии|вики)|вики|википедия)\\s+(.+)$", I)
     private val fillerRe = Regex("^(?:человеку|человек|пользователю|пользователь|юзеру|контакту|собеседнику)\\s+", I)
 
@@ -83,6 +93,24 @@ object Parser {
             if (m != null) {
                 val q = m.groupValues[1].trim().trimEnd('.', '!')
                 if (q.isNotEmpty() && q.lowercase() != "там") return listOf(Act("PLAY", q))
+            }
+        }
+        val base = stripWake(clean)
+        for (r in chatMsgRes) {
+            val m = r.find(base)
+            if (m != null) {
+                val who = noFiller(m.groupValues[2]).trim()
+                val d = dictation(m.groupValues[3])
+                if (who.isNotEmpty() && d.first.isNotEmpty()) {
+                    return listOf(Act(if (d.second) "MSG_DRAFT" else "MSG", who, d.first, -1, -1, m.groupValues[1].trim()))
+                }
+            }
+        }
+        for (r in chatOpenRes) {
+            val m = r.find(base)
+            if (m != null) {
+                val who = noFiller(m.groupValues[2]).trim()
+                if (who.isNotEmpty() && !who.contains(" и ")) return listOf(Act("OPEN", m.groupValues[1].trim()), Act("CLICK", who))
             }
         }
         val w = wikiRe.find(stripped)

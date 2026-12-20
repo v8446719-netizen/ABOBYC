@@ -169,12 +169,27 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         return col
     }
 
-    private fun openAssistSettings() {
+    /** Делает ABOBYC цифровым помощником: сначала системное окно выбора роли, потом настройки. */
+    fun openAssistSettings() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                val rm = a.getSystemService(android.app.role.RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable("android.app.role.ASSISTANT")) {
+                    if (rm.isRoleHeld("android.app.role.ASSISTANT")) {
+                        a.toast("ABOBYC уже выбран цифровым помощником. Удерживайте «Домой» или кнопку питания")
+                        return
+                    }
+                    a.startActivityForResult(rm.createRequestRoleIntent("android.app.role.ASSISTANT"), 78)
+                    return
+                }
+            } catch (e: Exception) {
+            }
+        }
         val tries = listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, Settings.ACTION_SETTINGS)
         for (t in tries) {
             try {
                 a.startActivity(Intent(t))
-                a.toast("Выберите «Цифровой помощник» → ABOBYC")
+                a.toast("Выберите «Цифровой помощник» → ABOBYC. Если его нет в списке, на вашем телефоне это скрыто: используйте островок и слово «Абобус»")
                 return
             } catch (e: Exception) {
             }
@@ -636,6 +651,25 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         val log = Log.dump()
         col.addView(card(tv(if (log.isEmpty()) "Журнал пуст" else log, 11f, C.SUB)))
         return col
+    }
+
+    /** Проверяет все ИИ-сервисы сразу и показывает результат. */
+    fun checkServices() {
+        a.toast("Проверяю связь и сервисы…")
+        Thread {
+            val lines = Ai.netCheck() + listOf("—") + Ai.testAll(prefs)
+            a.runOnUiThread {
+                sheet("Состояние сервисов ИИ") { box, dismiss ->
+                    for (ln in lines) {
+                        val t = tv(ln, 13.5f, if (ln.startsWith("✓")) C.OK else C.SUB)
+                        t.setPadding(dp(2), dp(5), dp(2), dp(5))
+                        box.addView(t)
+                    }
+                    box.addView(hintText("В режиме «Авто» приложение само использует самый быстрый из рабочих."))
+                    a.refreshTop()
+                }
+            }
+        }.start()
     }
 
     fun aiTest() {

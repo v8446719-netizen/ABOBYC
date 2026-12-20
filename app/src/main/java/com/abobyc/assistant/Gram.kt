@@ -124,18 +124,9 @@ object Gram {
 
     /** Ждёт, пока на экране окажется другое приложение (если команда пришла из чата ABOBYC). */
     fun waitOtherApp(ctx: Context, acc: AbobycAccess, say: (String) -> Unit): Boolean {
-        var fg = acc.foreground()
-        if (fg.isNotEmpty() && fg != ctx.packageName) return true
-        say("Откройте нужный чат или поле — работаю через несколько секунд")
-        for (k in 0 until 8) {
-            Thread.sleep(1000L)
-            fg = acc.foreground()
-            if (fg.isNotEmpty() && fg != ctx.packageName) {
-                acc.settle(700L)
-                return true
-            }
-        }
-        return false
+        if (!acc.ownFront() && acc.foreground().isNotEmpty()) return true
+        say("Перехожу в предыдущее приложение…")
+        return acc.leaveOwn(3500L)
     }
 
     fun run(ctx: Context, prefs: Prefs, cmd: Cmd, say: (String) -> Unit): String {

@@ -102,6 +102,11 @@ fun Pages.islandAppsPage(): View {
         "Для каждого приложения: «Авто» — по общим правилам, «Показывать» — островок всегда виден, «Скрывать» — никогда. " +
             "Работает, пока включена служба доступности."
     ))
+    val curPkg = (AbobycAccess.inst?.foreground() ?: "").ifEmpty { IslandRules.fg }
+    col.addView(hintText(
+        "Сейчас определено приложение: " + (if (curPkg.isEmpty()) "неизвестно" else Exec.labelOf(this, curPkg)) +
+            (if (AbobycAccess.inst == null) " (служба доступности выключена)" else "")
+    ))
     if (AbobycAccess.inst == null) {
         col.addView(group(menuRow("cursor", "Включить службу доступности", "Без неё приложение не определяется") {
             a.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -220,8 +225,13 @@ fun Pages.aiPage(): View {
     val col = vbox()
     col.addView(group(
         toggleRow("sparkle", "Умный режим (ИИ)", "Понимает вопросы и сложные команды", prefs.ai) { prefs.ai = it },
+        toggleRow("bolt", "Авто-выбор рабочего сервиса", "Сам берёт тот, что отвечает, и пропускает сломанные", prefs.aiAuto) { prefs.aiAuto = it },
         toggleRow("refresh", "Резервные сервисы", "Если один не отвечает — спросить другой", prefs.autoFallback) { prefs.autoFallback = it }
     ))
+    col.addView(group(
+        menuRow("play", "Проверить все сервисы", "Покажет, какие работают и как быстро") { checkServices() }
+    ))
+    col.addView(hintText(Ai.healthLines(prefs).joinToString("\n")))
     col.addView(chipsRow("Стиль ответов", listOf("Коротко", "Обычно", "Подробно"), prefs.replyStyle.coerceIn(0, 2)) { prefs.replyStyle = it })
     col.addView(sectionLabel("Сервис"))
     val p = Ai.byId(prefs.aiProv)
@@ -274,17 +284,22 @@ fun Pages.aiPage(): View {
                 a.refreshTop()
             }
         },
-        menuRow("refresh", "Проверить, запущен ли", null) {
+        menuRow("refresh", "Проверить локальный ИИ", "Покажет причину, если не работает") {
             Ai.resetLocalCache()
+            a.toast("Проверяю локальный сервер…")
             Thread {
-                val ok = Ai.localAlive(prefs)
-                a.runOnUiThread { a.toast(if (ok) "Локальный сервер отвечает" else "Сервер не найден. Запустите его в Termux (скрипт local-ai.sh)") }
+                val msg = Ai.testLocal(prefs)
+                a.runOnUiThread {
+                    sheet("Локальный ИИ") { box, dismiss ->
+                        box.addView(tv(msg, 14f, C.TEXT))
+                    }
+                }
             }.start()
         }
     ))
     col.addView(hintText(
-        "Запускается в Termux скриптом local-ai.sh из архива (llama.cpp + небольшая модель Qwen). " +
-            "Нужно ~2 ГБ места и 4+ ГБ ОЗУ. Ответы на телефоне медленнее серверных, зато без очередей и интернета."
+        "Запуск в Termux: bash ~/abobyc/termux/local-ai.sh (первый раз ставит llama.cpp и модель Qwen, потом достаточно «bash ~/abobyc/termux/local-ai.sh start»). " +
+            "Нужно ~2 ГБ места и 3+ ГБ ОЗУ. Выберите «Локальный ИИ» в списке сервисов или включите «Локальный ИИ первым». Ответы медленнее серверных, зато без интернета."
     ))
     col.addView(group(
         menuRow("play", "Проверить ответ ИИ", "Покажет время ответа") { aiTest() }

@@ -14,7 +14,41 @@ data class HttpRes(val code: Int, val text: String, val retry: Int)
 object Net {
     fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+    private val dnsOk = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Проверяет, что имя сервера находится за 6 секунд (иначе запрос мог бы «висеть» очень долго). */
+    fun checkDns(url: String) {
+        val host = try {
+            URL(url).host
+        } catch (e: Exception) {
+            return
+        }
+        if (host.isNullOrEmpty() || host == "127.0.0.1" || host == "localhost") return
+        val now = System.currentTimeMillis()
+        val t = dnsOk[host]
+        if (t != null && now - t < 300000L) return
+        val ok = BooleanArray(1)
+        val err = arrayOfNulls<Throwable>(1)
+        val th = Thread {
+            try {
+                java.net.InetAddress.getAllByName(host)
+                ok[0] = true
+            } catch (e: Throwable) {
+                err[0] = e
+            }
+        }
+        th.isDaemon = true
+        th.start()
+        th.join(6000L)
+        if (ok[0]) {
+            dnsOk[host] = now
+            return
+        }
+        throw (err[0] ?: java.net.UnknownHostException("DNS не ответил за 6 с: " + host))
+    }
+
     fun get(url: String, timeoutMs: Int = 15000): HttpRes {
+        checkDns(url)
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "GET"
         c.connectTimeout = timeoutMs
@@ -28,6 +62,7 @@ object Net {
     }
 
     fun getBytes(url: String, timeoutMs: Int = 60000): Pair<Int, ByteArray> {
+        checkDns(url)
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "GET"
         c.connectTimeout = 15000
@@ -42,6 +77,7 @@ object Net {
     }
 
     fun request(method: String, url: String, headers: Map<String, String>, body: String?, timeoutMs: Int = 30000): HttpRes {
+        checkDns(url)
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = method
         c.connectTimeout = 15000
@@ -75,6 +111,7 @@ object Net {
     }
 
     fun post(url: String, key: String, body: String, timeoutMs: Int = 60000, connectMs: Int = 15000): HttpRes {
+        checkDns(url)
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"
         c.connectTimeout = connectMs
@@ -90,6 +127,19 @@ object Net {
         val text = if (stream != null) stream.bufferedReader().use { it.readText() } else ""
         c.disconnect()
         return HttpRes(code, text, retry)
+    }
+}
+
+/** Человеческое объяснение сетевых ошибок. */
+object NetErr {
+    fun explain(e: Throwable): String = when {
+        e is java.net.UnknownHostException -> "нет интернета или DNS не находит сервер"
+        e is java.net.SocketTimeoutException -> "таймаут: сервер не ответил вовремя"
+        e is java.net.ConnectException -> "соединение отклонено или нет сети"
+        e is javax.net.ssl.SSLException -> "ошибка защищённого соединения (проверьте дату/время и VPN)"
+        e is IllegalArgumentException -> "в ключе или адресе лишние символы"
+        e is java.io.IOException -> "обрыв связи (" + (e.message ?: "IO").take(50) + ")"
+        else -> e.javaClass.simpleName + (if (e.message != null) ": " + e.message!!.take(60) else "")
     }
 }
 

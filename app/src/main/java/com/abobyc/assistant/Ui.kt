@@ -28,6 +28,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -138,9 +139,15 @@ fun View.press() {
     setOnTouchListener { v, e ->
         val a = e.actionMasked
         if (a == MotionEvent.ACTION_DOWN) {
-            v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(80).start()
-        } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-            v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+            v.animate().cancel()
+            if (Fx.reduce) v.animate().alpha(0.7f).setDuration(60).start()
+            else v.animate().scaleX(0.94f).scaleY(0.94f).alpha(0.92f).setDuration(90).setInterpolator(DecelerateInterpolator()).start()
+        } else if (a == MotionEvent.ACTION_UP) {
+            if (Fx.reduce) v.animate().alpha(1f).setDuration(100).start()
+            else v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(3f)).start()
+            if (e.x >= 0f && e.x <= v.width.toFloat() && e.y >= 0f && e.y <= v.height.toFloat()) Fx.tick(v)
+        } else if (a == MotionEvent.ACTION_CANCEL) {
+            v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(140).start()
         }
         false
     }
@@ -151,11 +158,17 @@ private var popCounter = 0
 /** Плавное появление снизу. */
 fun View.popIn(extraDelay: Long = 0L) {
     alpha = 0f
-    translationY = 14f * resources.displayMetrics.density
     val d = (popCounter % 8) * 28L + extraDelay
     popCounter++
-    animate().alpha(1f).translationY(0f).setStartDelay(d).setDuration(260)
-        .setInterpolator(DecelerateInterpolator()).start()
+    if (Fx.reduce) {
+        animate().alpha(1f).setStartDelay(d).setDuration(120).start()
+        return
+    }
+    translationY = 14f * resources.displayMetrics.density
+    scaleX = 0.97f
+    scaleY = 0.97f
+    animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(d).setDuration(300)
+        .setInterpolator(DecelerateInterpolator(1.4f)).start()
 }
 
 /** Крупный заголовок экрана. */
@@ -451,7 +464,7 @@ fun Context.pillBtn(text: String, icon: String?, onClick: () -> Unit): View {
     r.orientation = LinearLayout.HORIZONTAL
     r.gravity = Gravity.CENTER
     r.setPadding(dp(22), dp(14), dp(24), dp(14))
-    r.background = bg(C.ACC1, dp(30))
+    r.background = Fx.accBg(dp(30))
     if (icon != null) {
         val i = IconView(this, icon, C.ON_ACC)
         val il = LinearLayout.LayoutParams(dp(22), dp(22))
@@ -466,7 +479,7 @@ fun Context.pillBtn(text: String, icon: String?, onClick: () -> Unit): View {
 
 fun Context.circleBtn(icon: String, sizeDp: Int, filled: Boolean, onClick: () -> Unit): View {
     val f = FrameLayout(this)
-    f.background = if (filled) bg(C.ACC1, dp(sizeDp / 2)) else bg(C.TILE, dp(sizeDp / 2), 1, C.LINE)
+    f.background = if (filled) Fx.accBg(dp(sizeDp / 2)) else bg(C.TILE, dp(sizeDp / 2), 1, C.LINE)
     val i = IconView(this, icon, if (filled) C.ON_ACC else C.TEXT)
     f.addView(i, FrameLayout.LayoutParams(dp(sizeDp / 2 + 2), dp(sizeDp / 2 + 2), Gravity.CENTER))
     f.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
@@ -854,7 +867,7 @@ class NavBar(ctx: Context, private val onTab: (Int) -> Unit, private val onCente
             cell.gravity = Gravity.CENTER
             if (i == 2) {
                 val circle = FrameLayout(ctx)
-                circle.background = bg(C.ACC1, ctx.dp(40))
+                circle.background = Fx.accBg(ctx.dp(40))
                 val lg = LogoView(ctx, C.ON_ACC)
                 circle.addView(lg, FrameLayout.LayoutParams(ctx.dp(44), ctx.dp(44), Gravity.CENTER))
                 circle.setOnClickListener { onCenter() }
@@ -881,6 +894,7 @@ class NavBar(ctx: Context, private val onTab: (Int) -> Unit, private val onCente
             cell.addView(tx)
             val idx = i
             cell.setOnClickListener { onTab(idx) }
+            cell.press()
             bar.addView(cell, LinearLayout.LayoutParams(0, WRAP, 1f))
             items.add(cell)
             iconViews.add(ic)
@@ -895,13 +909,20 @@ class NavBar(ctx: Context, private val onTab: (Int) -> Unit, private val onCente
     }
 
     fun select(i: Int) {
+        val prev = sel
         sel = i
         for (k in items.indices) {
             if (k == 2) continue
             val on = k == i
             iconViews[k]?.set(icons[k], if (on) C.TEXT else C.SUB)
             textViews[k]?.setTextColor(if (on) C.TEXT else C.SUB)
-            items[k].background = if (on) bg(Color.parseColor("#1C1C1F"), context.dp(30), 1, Color.parseColor("#3A3A3F")) else null
+            items[k].background = if (on) {
+                bg(
+                    Fx.mix(Color.parseColor("#1C1C1F"), C.ACC1, 0.14f), context.dp(30), 1,
+                    Fx.mix(Color.parseColor("#3A3A3F"), C.ACC1, 0.35f)
+                )
+            } else null
+            if (on && prev != i) iconViews[k]?.let { Fx.bounce(it) }
         }
     }
 }

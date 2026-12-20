@@ -64,11 +64,13 @@ object IslandRules {
         if (prefs.islandMode == 2) return false
         if (appVisible) return false
         val land = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val rule = prefs.appRules()[fg] ?: 0
+        val real = AbobycAccess.inst?.foreground() ?: ""
+        val cur = if (real.isNotEmpty()) real else fg
+        val rule = prefs.appRules()[cur] ?: 0
         if (rule == 2) return false
         if (rule == 1) return true
         if (land && prefs.hideLandscape) return false
-        val k = if (fg.isEmpty()) 0 else kindOf(ctx, fg)
+        val k = if (cur.isEmpty()) 0 else kindOf(ctx, cur)
         if (k == 1 && prefs.autoHideGames) return false
         if (k == 2 && prefs.autoHideVideo) return false
         if (prefs.islandMode == 1) return active
