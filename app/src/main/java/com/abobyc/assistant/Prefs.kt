@@ -195,9 +195,9 @@ class Prefs(ctx: Context) {
         get() = int("island_mode", 0)
         set(v) = putI("island_mode", v)
 
-    var islandLock: Boolean
-        get() = bool("island_lock", true)
-        set(v) = putB("island_lock", v)
+    var islandPinned: Boolean
+        get() = bool("island_pinned", true)
+        set(v) = putB("island_pinned", v)
 
     var islandScale: Float
         get() = flt("isl_s", 1f)

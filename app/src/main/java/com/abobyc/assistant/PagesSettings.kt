@@ -81,7 +81,7 @@ fun Pages.islandStylePage(): View {
             prefs.islandCompact = it
             apply()
         },
-        toggleRow("lock", "Закрепить на месте", "Выключает перетаскивание", prefs.islandLock) { prefs.islandLock = it },
+        toggleRow("lock", "Закрепить на месте", "Выключает перетаскивание", prefs.islandPinned) { prefs.islandPinned = it },
         menuRow("refresh", "Вернуть на место по умолчанию", null) {
             val s = IslandService.inst
             if (s != null) s.resetPosition() else {
