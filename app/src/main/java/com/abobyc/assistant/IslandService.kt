@@ -171,11 +171,18 @@ class IslandService : Service(), Dialogue.Listener {
         super.onDestroy()
     }
 
+    private var addedWm: WindowManager? = null
+
+    /** Прячет островок на время снимка экрана, чтобы ИИ не принял его за часть экрана. */
+    fun hideForShot(hide: Boolean) {
+        h.post { root?.alpha = if (hide) 0f else 1f }
+    }
+
     private fun removeView() {
         val r = root
         if (r != null && added) {
             try {
-                wm?.removeView(r)
+                (addedWm ?: wm)?.removeView(r)
             } catch (e: Exception) {
             }
         }
@@ -279,8 +286,13 @@ class IslandService : Service(), Dialogue.Listener {
         lpC.topMargin = d(8f)
         r.addView(c, lpC)
 
+        // поверх экрана блокировки окно можно показать только через службу доступности
+        val a11y = AbobycAccess.inst
+        val useA11y = prefs.islandLock && a11y != null
+        val wmx: WindowManager? = if (useA11y) (a11y?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) else wm
+        val wtype = if (useA11y) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         val params = WindowManager.LayoutParams(
-            WRAP, WRAP, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WRAP, WRAP, wtype,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
@@ -296,8 +308,9 @@ class IslandService : Service(), Dialogue.Listener {
         card = c
         lp = params
         try {
-            wm?.addView(r, params)
+            wmx?.addView(r, params)
             added = true
+            addedWm = wmx
         } catch (e: Exception) {
             Toast.makeText(this, "Островок: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
         }

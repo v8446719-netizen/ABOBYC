@@ -572,13 +572,89 @@ object Exec {
     }
 
     /** (название, пакет) по произнесённому названию приложения. */
-    fun findApp(ctx: Context, name: String): Pair<String, String>? {
-        val n = name.lowercase(RU).replace('ё', 'е').trim()
+    private val appFillers = setOf(
+        "наверное", "пожалуйста", "ну", "мне", "там", "вот", "ка", "плиз", "быстро", "сейчас", "тогда", "приложение",
+        "приложуху", "программу", "программа", "давай", "эм", "типа", "короче", "может", "бы", "нибудь"
+    )
+    private val verbWords = appFillers + setOf(
+        "открой", "открыть", "запусти", "включи", "найди", "покажи", "поставь", "позвони", "напиши", "зайди", "нажми", "выбери", "перейди"
+    )
+
+    private fun appTokens(s: String): List<String> = AbobycAccess.tokens(s).filter { !appFillers.contains(it) }
+
+    private fun dice(q: List<String>, l: List<String>): Int {
+        if (q.isEmpty() || l.isEmpty()) return 0
+        val rest = ArrayList(l)
+        var hit = 0
+        for (x in q) {
+            val k = rest.indexOfFirst { AbobycAccess.sameWord(x, it) }
+            if (k >= 0) {
+                hit++
+                rest.removeAt(k)
+            }
+        }
+        return 200 * hit / (q.size + l.size)
+    }
+
+    private fun appKeys(name: String): List<String> {
+        val n1 = name.lowercase(RU).replace('ё', 'е').trim()
             .replace(Regex("^а[ юй]*[ -]?грам\\S*$"), "ayugram")
+        val n = appTokens(n1).joinToString(" ").ifEmpty { n1 }
         val keys = ArrayList<String>()
         keys.add(n)
         val al = aliases[n]
         if (al != null) keys.addAll(al)
+        return keys
+    }
+
+    private fun bestByDice(ctx: Context, keys: List<String>): Triple<AppInfo?, Int, Boolean> {
+        var best: AppInfo? = null
+        var bestD = 0
+        var tie = false
+        for (app in apps(ctx)) {
+            val lt = AbobycAccess.tokens(app.label)
+            var d = 0
+            for (k in keys) d = maxOf(d, dice(appTokens(k), lt))
+            if (d > bestD) {
+                bestD = d
+                best = app
+                tie = false
+            } else if (d == bestD && d > 0) {
+                tie = true
+            }
+        }
+        return Triple(best, bestD, tie)
+    }
+
+    /** Приложение определено однозначно и точно (можно открывать без ИИ). */
+    fun appSure(ctx: Context, name: String): Boolean {
+        val bd = bestByDice(ctx, appKeys(name))
+        return bd.first != null && bd.second >= 100 && !bd.third
+    }
+
+    /** Приложения, названия которых похожи на сказанное: подсказка для ИИ. */
+    fun similarApps(ctx: Context, text: String, max: Int): List<String> {
+        val q = appTokens(text).filter { it.length >= 3 && !verbWords.contains(it) }
+        if (q.isEmpty()) return emptyList()
+        val scored = ArrayList<Pair<Int, String>>()
+        for (app in apps(ctx)) {
+            val lt = AbobycAccess.tokens(app.label)
+            var hit = 0
+            for (x in q) {
+                if (lt.any { AbobycAccess.sameWord(x, it) || (x.length >= 4 && it.startsWith(x.take(4))) }) hit++
+            }
+            if (hit > 0) scored.add(Pair(hit * 100 - app.label.length, app.label))
+        }
+        return scored.sortedByDescending { it.first }.map { it.second }.distinct().take(max)
+    }
+
+    fun findApp(ctx: Context, name: String): Pair<String, String>? {
+        val keys = appKeys(name)
+        val n = keys[0]
+        // точное совпадение по словам названия: «Яндекс Музыка», а не просто «Яндекс»
+        val bd = bestByDice(ctx, keys)
+        val a0 = bd.first
+        if (a0 != null && bd.second >= 80 && !bd.third) return Pair(a0.label, a0.pkg)
         var best: AppInfo? = null
         var bestScore = 0
         for (app in apps(ctx)) {

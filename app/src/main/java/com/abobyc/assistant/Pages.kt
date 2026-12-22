@@ -129,6 +129,11 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             toggleRow("play", "Скрывать в видеоприложениях", "YouTube, плееры и подобные", prefs.autoHideVideo) {
                 prefs.autoHideVideo = it
                 IslandService.inst?.evaluate()
+            },
+            toggleRow("shield", "Показывать на экране блокировки", "Островок поверх заблокированного экрана (нужна служба доступности)", prefs.islandLock) {
+                prefs.islandLock = it
+                if (it && AbobycAccess.inst == null) a.toast("Включите службу доступности ABOBYC: Профиль → Разрешения Android")
+                IslandService.inst?.reloadLayout()
             }
         ))
         col.addView(hintText("Для отдельных приложений есть правила «Где показывать». Нужна включённая служба доступности — по ней островок узнаёт, какое приложение открыто."))

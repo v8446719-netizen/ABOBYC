@@ -156,6 +156,7 @@ object Brain {
         }
         val gm = Gram.match(raw)
         if (gm != null) return Gram.run(ctx, prefs, gm, say)
+        if (Solver.match(raw)) return Solver.run(ctx, prefs, raw, say)
         val text = Extras.reorder(raw)
         var quick: String? = null
         if (Extras.handle(ctx, text) { quick = it }) return quick ?: ""
@@ -171,7 +172,7 @@ object Brain {
         val acts = ArrayList<Act>()
         for (a in Parser.parse(text)) acts.add(resolve(a))
         val unknown = acts.any { it.kind == "UNKNOWN" }
-        if (!unknown && prefs.ai && risky(acts)) {
+        if (!unknown && prefs.ai && (risky(acts) || (prefs.aiFirst && needsAi(ctx, acts)))) {
             // сложная или неоднозначная команда: сначала ИИ, а если он не ответил — обычный разбор
             val r = aiPlan(ctx, prefs, text, history, say, true)
             if (r != null) return r
@@ -185,6 +186,22 @@ object Brain {
 
     private val uiKinds = setOf("MSG", "MSG_DRAFT", "SMS", "CLICK", "TYPE", "SEARCH", "PLAY")
     private val fillerWords = Regex("(^|\\s)(человек[а-я]*|пользовател[а-я]*|юзер[а-я]*|контакт[а-я]*|собеседник[а-я]*)(\\s|$)|@", RegexOption.IGNORE_CASE)
+
+    private val sureKinds = setOf(
+        "SAY", "HELP", "TORCH", "ALARM", "ALARMS_UI", "TIMER", "TIMER_UI", "REMIND", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET",
+        "VOL_DELTA", "SETTING", "DND", "MEDIA", "NAV", "SCROLL", "CALL", "TIME", "DATE", "BATTERY", "CALC", "WAIT", "NOTE",
+        "NOTES_SHOW", "NOTES_CLEAR", "COPY", "PICK", "SEND", "OPEN_CHAT", "REMEMBER"
+    )
+
+    /** «Свободная речь»: всё, кроме простых однозначных команд, отдаём ИИ — он понимает любой порядок слов. */
+    private fun needsAi(ctx: Context, acts: List<Act>): Boolean {
+        for (a in acts) {
+            if (sureKinds.contains(a.kind)) continue
+            if (a.kind == "OPEN" && Exec.appSure(ctx, a.arg)) continue
+            return true
+        }
+        return false
+    }
 
     /** Когда обычный разбор может ошибиться и лучше спросить ИИ. */
     private fun risky(acts: List<Act>): Boolean {
@@ -231,7 +248,11 @@ object Brain {
         for (i in maxOf(0, end - 8) until end) hist.add(history[i])
         Ai.apps = Exec.appLabels(ctx)
         val sc = screenContext(ctx, prefs)
-        val user = if (sc.isEmpty()) text else text + "\n\n[" + sc + "]"
+        val sim = Exec.similarApps(ctx, text, 6)
+        val extra = ArrayList<String>()
+        if (sc.isNotEmpty()) extra.add(sc)
+        if (sim.isNotEmpty()) extra.add("Приложения, похожие на сказанное: " + sim.joinToString("; "))
+        val user = if (extra.isEmpty()) text else text + "\n\n[" + extra.joinToString("]\n[") + "]"
         val r = Ai.complete(prefs, Ai.system(prefs), hist, user, null, if (soft) 30000L else 80000L)
         val txt = r.first ?: return if (soft) null else "⚠ " + (r.second ?: "ИИ не ответил")
         val res = Ai.parsePlanPublic(txt)
@@ -281,6 +302,10 @@ object Brain {
                 val r = Agent.run(ctx, prefs, a.arg, 12, true, say)
                 out.add((if (r.ok) "✓ " else "✗ ") + r.msg)
                 if (!r.ok) break
+                continue
+            }
+            if (a.kind == "SOLVE") {
+                out.add(Solver.run(ctx, prefs, a.arg, say))
                 continue
             }
             if (a.kind == "IMAGE") {

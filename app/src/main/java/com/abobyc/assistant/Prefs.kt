@@ -299,6 +299,16 @@ class Prefs(ctx: Context) {
         get() = bool("ai_auto", true)
         set(v) = putB("ai_auto", v)
 
+    /** Островок поверх экрана блокировки (через службу доступности). */
+    var islandLock: Boolean
+        get() = bool("island_lock", false)
+        set(v) = putB("island_lock", v)
+
+    /** ИИ понимает свободную речь (любой порядок слов, лишние слова). */
+    var aiFirst: Boolean
+        get() = bool("ai_first", true)
+        set(v) = putB("ai_first", v)
+
     /** Упрощённые анимации (меньше движения). */
     var reduceMotion: Boolean
         get() = bool("reduce_motion", false)

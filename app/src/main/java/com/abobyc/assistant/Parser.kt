@@ -85,8 +85,16 @@ object Parser {
         return Pair(s.trim(), noSend)
     }
 
+    private val leadFill = Regex("^(?:(?:ну|эм+|э+|ээ+|короче|значит|типа|вот|слушай|давай|давайте|плиз|пожалуйста|так|а|и|ладно|окей|хорошо)[,\\s]+)+", I)
+    private val verbFill = Regex(
+        "^(открой|запусти|включи|выключи|найди|покажи|поставь|позвони|зайди|нажми|выбери|перейди|открыть|запустить)\\s+" +
+            "(?:(?:наверное|пожалуйста|мне|там|вот|ка|плиз|быстро|сейчас|тогда|давай|ну|эм+|может|типа)[,\\s]+)+", I
+    )
+
+    fun stripFillers(s: String): String = verbFill.replace(leadFill.replace(s.trim(), ""), "$1 ")
+
     fun parse(text: String): List<Act> {
-        val clean = text.replace('ё', 'е').replace('Ё', 'Е').replace('\n', ',').trim()
+        val clean = stripFillers(text.replace('ё', 'е').replace('Ё', 'Е').replace('\n', ',').trim())
         val stripped = presplit(stripWake(clean))
         for (r in ytRes) {
             val m = r.find(stripped)
