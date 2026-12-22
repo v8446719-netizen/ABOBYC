@@ -81,7 +81,7 @@ object Icons {
                 c.drawPath(path, p)
             }
             "headset" -> {
-                path.moveTo(4f, 13f); path.arcTo(RectF(4f, 4f, 20f, 20f), 180f, 180f)
+                path.moveTo(4f, 13f); path.arcTo(RectF(4f, 4f, 20f, 20f), 180f, 180f); path.lineTo(20f, 13f)
                 c.drawPath(path, p)
                 rr(c, p, 3f, 13f, 7f, 19f, 2f); rr(c, p, 17f, 13f, 21f, 19f, 2f)
                 val q = Path()
@@ -236,8 +236,11 @@ object Icons {
                 c.drawPath(path, p)
             }
             "brain" -> {
-                c.drawCircle(9f, 10f, 5f, p); c.drawCircle(15f, 10f, 5f, p)
-                path.moveTo(12f, 5.5f); path.lineTo(12f, 19f); path.moveTo(9f, 15f); path.cubicTo(9f, 18f, 15f, 18f, 15f, 15f)
+                path.moveTo(12f, 5f); path.cubicTo(10f, 3f, 6.5f, 4f, 6.5f, 7f)
+                path.cubicTo(4f, 7.5f, 3f, 10.5f, 4.5f, 12.5f); path.cubicTo(3.5f, 15.5f, 5.5f, 18f, 8f, 18f)
+                path.cubicTo(8.5f, 20.5f, 11f, 21f, 12f, 19f); path.cubicTo(13f, 21f, 15.5f, 20.5f, 16f, 18f)
+                path.cubicTo(18.5f, 18f, 20.5f, 15.5f, 19.5f, 12.5f); path.cubicTo(21f, 10.5f, 20f, 7.5f, 17.5f, 7f)
+                path.cubicTo(17.5f, 4f, 14f, 3f, 12f, 5f); path.lineTo(12f, 19f)
                 c.drawPath(path, p)
             }
             "bulb" -> {
@@ -257,10 +260,10 @@ object Icons {
                 line(c, p, 8.2f, 10.8f, 15.8f, 7.2f); line(c, p, 8.2f, 13.2f, 15.8f, 16.8f)
             }
             "refresh" -> {
-                path.moveTo(19f, 12f); path.arcTo(RectF(5f, 5f, 19f, 19f), 0f, -300f)
+                path.moveTo(19f, 12f); path.arcTo(RectF(5f, 5f, 19f, 19f), 0f, 300f)
                 c.drawPath(path, p)
                 val q = Path()
-                q.moveTo(15f, 3.5f); q.lineTo(19f, 7f); q.lineTo(14.5f, 8.5f)
+                q.moveTo(15f, 2.3f); q.lineTo(15.5f, 5.9f); q.lineTo(11.9f, 6.6f)
                 c.drawPath(q, p)
             }
             "lock" -> {

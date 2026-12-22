@@ -1,7 +1,6 @@
 package com.abobyc.assistant
 
 import android.Manifest
-import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ClipboardManager
 import android.content.Context
@@ -61,17 +60,26 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         tcl.leftMargin = dp(14)
         top.addView(tc, tcl)
         box.addView(top)
+        val sc = prefs.islandScale.coerceIn(0.6f, 1.8f)
+        fun d(v: Float): Int = dp((v * sc).toInt())
+        val look = IslandLook(prefs)
         val pv = LinearLayout(this)
         pv.orientation = LinearLayout.HORIZONTAL
         pv.gravity = Gravity.CENTER
-        pv.setPadding(dp(18), dp(10), dp(20), dp(10))
-        pv.background = bg(0xFF000000.toInt(), dp(24), 1, C.LINE)
+        pv.setPadding(d(14f), d(8f), d(16f), d(8f))
+        val radius = (d(40f) / 2f * prefs.islandRadius.coerceIn(0, 100) / 100f).toInt()
+        pv.background = bg(look.fill, radius, maxOf(1, d(1f)), look.stroke)
+        if (prefs.islandGlow) pv.elevation = d(6f).toFloat()
         val w = WaveView(this)
+        w.style = prefs.islandIndicator.coerceIn(0, 2)
+        w.color = look.wave
         w.start()
-        pv.addView(w, LinearLayout.LayoutParams(dp(30), dp(20)))
-        val pt = tv("ABOBYC", 14f, 0xFFFFFFFF.toInt(), true)
-        pt.setPadding(dp(8), 0, 0, 0)
-        pv.addView(pt)
+        pv.addView(w, LinearLayout.LayoutParams(d(30f), d(22f)))
+        if (!prefs.islandCompact) {
+            val pt = tv("ABOBYC", 13f * sc, look.text, true)
+            pt.setPadding(d(8f), 0, 0, 0)
+            pv.addView(pt)
+        }
         val pl = LinearLayout.LayoutParams(WRAP, WRAP)
         pl.topMargin = dp(14)
         pl.gravity = Gravity.CENTER_HORIZONTAL
@@ -91,7 +99,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         val modes = listOf(
             Triple("Постоянный островок", "Всегда на экране, пока не скрыт правилами", 0),
             Triple("Появляется по вызову", "Только когда вы зовёте ассистента или он отвечает", 1),
-            Triple("Без островка", "Вызов только из приложения или словом «Абобус»", 2)
+            Triple("Без островка", "Вызов только из приложения или словом «" + Persona.name + "»", 2)
         )
         val cards = vbox()
         for (m in modes) {
@@ -130,8 +138,8 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
                 prefs.autoHideVideo = it
                 IslandService.inst?.evaluate()
             },
-            toggleRow("shield", "Показывать на экране блокировки", "Островок поверх заблокированного экрана (нужна служба доступности)", prefs.islandLock) {
-                prefs.islandLock = it
+            toggleRow("shield", "Показывать на экране блокировки", "Островок поверх заблокированного экрана (нужна служба доступности)", prefs.islandOnLock) {
+                prefs.islandOnLock = it
                 if (it && AbobycAccess.inst == null) a.toast("Включите службу доступности ABOBYC: Профиль → Разрешения Android")
                 IslandService.inst?.reloadLayout()
             }
@@ -142,7 +150,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         val micOk = a.hasPerm(Manifest.permission.RECORD_AUDIO)
         col.addView(group(
             menuRow("headset", "Цифровой помощник Android", "Вызов долгим нажатием кнопки «Домой»") { openAssistSettings() },
-            toggleRow("mic", "Обращение «Абобус»", "Слушает слово вызова, пока работает островок", prefs.wake) { on ->
+            toggleRow("mic", "Обращение «" + Persona.name + "»", "Слушает слово вызова, пока работает островок", prefs.wake) { on ->
                 prefs.wake = on
                 if (on && !IslandService.running) a.toast("Включите островок, чтобы слово вызова работало")
                 Dialogue.setWake(on && IslandService.running)
@@ -152,7 +160,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             toggleRow("wave", "Продолжать голосовой ввод", "После ответа снова слушает команду", prefs.continueVoice) { prefs.continueVoice = it },
             toggleRow("volume", "Озвучивать ответы", "Голос выбирается в Профиль → Настройки", prefs.speak) { prefs.speak = it },
             menuRow("play", "Проверить голос", "Произнесёт короткую фразу") {
-                Speaker.say("Привет! Я " + (if (prefs.name.isNotEmpty()) "здесь, " + prefs.name else "на связи") + ". Так звучит мой голос.")
+                Speaker.say(Persona.greeting())
             }
         ))
 
@@ -194,7 +202,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         for (t in tries) {
             try {
                 a.startActivity(Intent(t))
-                a.toast("Выберите «Цифровой помощник» → ABOBYC. Если его нет в списке, на вашем телефоне это скрыто: используйте островок и слово «Абобус»")
+                a.toast("Выберите «Цифровой помощник» → ABOBYC. Если его нет в списке, на вашем телефоне это скрыто: используйте островок и слово «" + Persona.name + "»")
                 return
             } catch (e: Exception) {
             }
@@ -724,12 +732,9 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             if (err != null) {
                 if (manual) a.toast(err)
             } else if (info.available) {
-                AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
-                    .setTitle("Доступна новая версия")
-                    .setMessage("Скачать и установить обновление? Оно ставится поверх текущей версии, данные сохранятся.")
-                    .setPositiveButton("Обновить") { _, _ -> startUpdate() }
-                    .setNegativeButton("Позже", null)
-                    .show()
+                a.confirmDialog("Доступна новая версия", "Скачать и установить обновление? Оно ставится поверх текущей версии, данные сохранятся.", "Обновить") {
+                    startUpdate()
+                }
             } else if (manual) {
                 a.toast("У вас последняя версия")
             }

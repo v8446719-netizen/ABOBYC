@@ -41,6 +41,8 @@ class Voice(private val ctx: Context, private val cb: Callback) {
     private var active = false
     private var wakeMode = false
     private var announced = false
+    private var spoke = false
+    private var waitSec = 10
     private var deadline = 0L
     private var gen = 0
     private var muted = false
@@ -73,8 +75,10 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         active = true
         wakeMode = wake
         announced = false
+        spoke = false
         level = prefs.noise.coerceIn(0, 4)
-        val sec = if (seconds > 0) seconds else prefs.listenSeconds.coerceIn(4, 30)
+        val sec = if (seconds > 0) seconds else prefs.listenSeconds.coerceIn(1, 30)
+        waitSec = sec
         deadline = if (wake) Long.MAX_VALUE else System.currentTimeMillis() + sec * 1000L
         begin()
     }
@@ -145,7 +149,13 @@ class Voice(private val ctx: Context, private val cb: Callback) {
             if (Build.VERSION.SDK_INT >= 31 && prefs.onDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
             } else {
-                SpeechRecognizer.createSpeechRecognizer(app)
+                val other = app.packageManager
+                    .queryIntentServices(android.content.Intent("android.speech.RecognitionService"), 0)
+                    .map { it.serviceInfo }.filter { it.packageName != app.packageName }
+                    .sortedByDescending { it.packageName == "com.google.android.googlequicksearchbox" }
+                    .firstOrNull()
+                if (other != null) SpeechRecognizer.createSpeechRecognizer(app, android.content.ComponentName(other.packageName, other.name))
+                else SpeechRecognizer.createSpeechRecognizer(app)
             }
         } catch (e: Exception) {
             active = false
@@ -158,6 +168,17 @@ class Voice(private val ctx: Context, private val cb: Callback) {
                 if (myGen != gen) return
                 if (!announced) {
                     announced = true
+                    if (!wakeMode) {
+                        // отсчёт ожидания идёт с момента, когда микрофон готов
+                        deadline = System.currentTimeMillis() + waitSec * 1000L
+                        main.postDelayed({
+                            if (active && !spoke && loudFrames < 3) {
+                                release()
+                                cb.onState(false)
+                                cb.onError("Не расслышал, повторите")
+                            }
+                        }, waitSec * 1000L)
+                    }
                     cb.onState(true)
                 }
             }
@@ -222,6 +243,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
                 val l = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if (l != null && l.isNotEmpty() && l[0].isNotBlank()) {
                     if (level >= 3 && loudFrames < 2) return
+                    spoke = true
                     cb.onPartial(l[0])
                 }
             }
@@ -230,7 +252,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         })
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (prefs.appLang == 1) "en-US" else "ru-RU")
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 8)
         if (Build.VERSION.SDK_INT >= 33 && vocab.isNotEmpty()) {

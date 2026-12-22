@@ -158,10 +158,10 @@ object Parser {
 
     private fun stripWake(s: String): String {
         var t = s.replace(
-            Regex("^(?:эй\\s+|привет\\s+|слушай\\s+|ну\\s+)?(?:кортекс|абобыч|абобич|абобик|абобус|абобас)[,.!\\s]*", I), ""
+            Regex("^(?:эй\\s+|привет\\s+|слушай\\s+|ну\\s+)?(?:${Persona.NAMES})(?![а-яё])[,.!\\s]*", I), ""
         )
         t = t.replace(Regex("\\s*пожалуйста\\s*", I), " ")
-        return t.trim()
+        return t.trim().ifEmpty { s.trim() }
     }
 
     fun wordsToDigits(s: String): String {
@@ -524,12 +524,12 @@ object Parser {
         }
         if (Regex("ты тут|ты здесь|ты слышишь|ты работаешь|^алло").containsMatchIn(l)) return Act("SAY", "Да, я тут! Чем помочь?")
         if (Regex("кто ты|как тебя зовут|ты кто").containsMatchIn(l)) {
-            return Act("SAY", "Я ABOBYC — голосовой помощник для вашего телефона. Скажите «что ты умеешь», и покажу примеры.")
+            return Act("SAY", "Я " + Persona.name + " — голосовой помощник для вашего телефона. Скажите «что ты умеешь», и покажу примеры.")
         }
         if (Regex("^(спасибо|благодарю|спс)").containsMatchIn(l)) return Act("SAY", "Пожалуйста!")
         if (Regex("^(пока|до свидания|до встречи)").containsMatchIn(l)) return Act("SAY", "Пока! Я рядом, если что.")
-        if (Regex("^(привет|здравствуй|здравствуйте|добрый день|добрый вечер|доброе утро|хай)").containsMatchIn(l)) {
-            return Act("SAY", "Привет! Чем помочь?")
+        if (Regex("^(привет|здравствуй|здравствуйте|добрый день|добрый вечер|доброе утро|хай|хелло|здарова|здорово$|(?:${Persona.NAMES})[.!? ]*$)").containsMatchIn(l)) {
+            return Act("SAY", Persona.greeting())
         }
 
         // Открыть приложение

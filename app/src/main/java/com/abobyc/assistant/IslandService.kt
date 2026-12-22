@@ -33,6 +33,22 @@ object IslandRules {
     @Volatile
     var appVisible = false
 
+    /** 0 приложения, 1 рабочий стол, 2 экран блокировки. */
+    @Volatile
+    var zone = 0
+
+    private var home: String? = null
+
+    fun zoneNow(ctx: Context): Int {
+        val kg = ctx.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        if (kg.isKeyguardLocked) return 2
+        if (home == null) {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            home = ctx.packageManager.resolveActivity(i, 0)?.activityInfo?.packageName
+        }
+        return if (fg == home) 1 else 0
+    }
+
     private val catCache = HashMap<String, Int>()
 
     fun onForeground(ctx: Context, pkg: String) {
@@ -62,9 +78,13 @@ object IslandRules {
 
     fun visible(ctx: Context, prefs: Prefs, active: Boolean): Boolean {
         if (prefs.islandMode == 2) return false
+        if (zone == 2) return prefs.islandOnLock && (prefs.islandMode != 1 || active)
         if (appVisible) return false
         val land = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val real = AbobycAccess.inst?.foreground() ?: ""
+        var real = AbobycAccess.inst?.foreground() ?: ""
+        // шторка и системные окна не считаются сменой приложения
+        if (real.contains("systemui") || real == "android" || real.contains("permissioncontroller")) real = ""
+        if (real.isNotEmpty()) fg = real
         val cur = if (real.isNotEmpty()) real else fg
         val rule = prefs.appRules()[cur] ?: 0
         if (rule == 2) return false
@@ -109,12 +129,82 @@ class IslandService : Service(), Dialogue.Listener {
     private val longRun = Runnable {
         if (!moved) {
             longFired = true
-            val i = Intent(this, MainActivity::class.java)
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(i)
+            showMenu()
         }
     }
-    private val hideCard = Runnable { card?.visibility = View.GONE }
+
+    private var menu: View? = null
+    private val closeMenu = Runnable { hideMenu() }
+
+    private fun hideMenu() {
+        h.removeCallbacks(closeMenu)
+        val m = menu ?: return
+        root?.removeView(m)
+        menu = null
+    }
+
+    /** Меню по долгому нажатию прямо под островком. */
+    private fun showMenu() {
+        val r = root ?: return
+        if (menu != null) {
+            hideMenu()
+            return
+        }
+        r.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(6), dp(6), dp(6), dp(6))
+        box.background = bg(C.CARD, dp(22), 1, C.LINE)
+        fun item(title: String, action: () -> Unit) {
+            val t = tv(title, 15f, C.TEXT, true)
+            t.setPadding(dp(18), dp(12), dp(18), dp(12))
+            t.setOnClickListener {
+                hideMenu()
+                action()
+            }
+            box.addView(t)
+        }
+        if (cam == null) {
+            item("Поставить по середине") {
+                val params = lp ?: return@item
+                params.x = 0
+                prefs.islandX = 0
+                try {
+                    (addedWm ?: wm)?.updateViewLayout(root, params)
+                } catch (e: Exception) {
+                }
+            }
+        } else {
+            item("Открепить от камеры") {
+                prefs.islandCamera = false
+                reloadLayout()
+            }
+        }
+        item("Открыть ABOBYC") {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        item("Закрыть меню") {}
+        val l = LinearLayout.LayoutParams(WRAP, WRAP)
+        l.topMargin = dp(6)
+        r.addView(box, 1, l)
+        menu = box
+        h.postDelayed(closeMenu, 6000L)
+    }
+
+    private val hideCard = Runnable {
+        card?.visibility = View.GONE
+        evaluate()
+    }
+
+    /** Регулярная перепроверка: события системы о смене окна приходят не всегда. */
+    private val tick: Runnable = object : Runnable {
+        override fun run() {
+            evaluate()
+            // при выключенном экране проверяем реже, чтобы беречь батарею
+            val on = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+            h.postDelayed(this, if (on) 250L else 1000L)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -153,12 +243,12 @@ class IslandService : Service(), Dialogue.Listener {
         build()
         Dialogue.add(this)
         Dialogue.setWake(prefs.wake)
-        evaluate()
+        h.post(tick)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        evaluate()
+        if (prefs.islandCamera) reloadLayout() else evaluate()
     }
 
     override fun onDestroy() {
@@ -179,6 +269,7 @@ class IslandService : Service(), Dialogue.Listener {
     }
 
     private fun removeView() {
+        hideMenu()
         val r = root
         if (r != null && added) {
             try {
@@ -201,15 +292,67 @@ class IslandService : Service(), Dialogue.Listener {
     }
 
     fun resetPosition() {
-        prefs.islandX = 0
-        prefs.islandY = -1
+        prefs.resetIslandPos()
         reloadLayout()
+    }
+
+    private val recheck = Runnable { evaluate() }
+
+    /** Окно сменилось: проверить сразу и ещё раз, когда анимация перехода закончится. */
+    fun poke() {
+        evaluate()
+        h.removeCallbacks(recheck)
+        h.postDelayed(recheck, 120L)
+    }
+
+    /** Вырез камеры, если островок встроен вокруг неё. */
+    private var cam: android.graphics.Rect? = null
+
+    private fun cameraRect(): android.graphics.Rect? = try {
+        val cut = when {
+            Build.VERSION.SDK_INT >= 30 ->
+                (getSystemService(Context.WINDOW_SERVICE) as WindowManager).maximumWindowMetrics.windowInsets.displayCutout
+            Build.VERSION.SDK_INT >= 29 ->
+                (getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(0).cutout
+            else -> null
+        }
+        cut?.boundingRects?.firstOrNull { it.top < resources.displayMetrics.density * 40 }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun position(params: WindowManager.LayoutParams) {
+        val hole = cam
+        if (hole == null) {
+            params.x = prefs.islandX
+            params.y = if (prefs.islandY < 0) (resources.displayMetrics.density * 30).toInt() else prefs.islandY
+            return
+        }
+        val dp = resources.displayMetrics.density
+        val height = maxOf((30 * dp * prefs.islandScale.coerceIn(0.6f, 1.8f)).toInt(), hole.height() + (8 * dp).toInt())
+        params.x = hole.centerX() - resources.displayMetrics.widthPixels / 2
+        params.y = maxOf(0, hole.centerY() - height / 2)
+    }
+
+    /** Ставит островок на место, выбранное для текущего экрана. */
+    private fun place() {
+        val z = IslandRules.zoneNow(this)
+        val params = lp ?: return
+        val r = root ?: return
+        if (z == IslandRules.zone || !added) return
+        IslandRules.zone = z
+        position(params)
+        try {
+            (addedWm ?: wm)?.updateViewLayout(r, params)
+        } catch (e: Exception) {
+        }
     }
 
     /** Показать или спрятать по правилам. */
     fun evaluate() {
         h.post {
             val r = root ?: return@post
+            place()
             val active = Dialogue.state != Dialogue.State.IDLE || card?.visibility == View.VISIBLE
             val show = IslandRules.visible(this, prefs, active)
             r.visibility = if (show) View.VISIBLE else View.GONE
@@ -229,35 +372,31 @@ class IslandService : Service(), Dialogue.Listener {
         p.setPadding(d(14f), d(8f), d(16f), d(8f))
         val h0 = d(40f)
         val radius = (h0 / 2f * prefs.islandRadius.coerceIn(0, 100) / 100f).toInt()
-        val a = (prefs.islandAlpha.coerceIn(30, 100) * 255 / 100)
-        var fill: Int
-        var stroke = 0
-        var text = 0xFFFFFFFF.toInt()
-        when (prefs.islandStyle) {
-            1 -> {
-                fill = C.alpha(0xFF1A1A1E.toInt(), minOf(a, 190))
-                stroke = C.alpha(0xFFFFFFFF.toInt(), 60)
-            }
-            2 -> {
-                fill = C.alpha(C.ACC1, a)
-                text = C.ON_ACC
-            }
-            3 -> {
-                fill = C.alpha(0xFF000000.toInt(), minOf(a, 120))
-                stroke = C.ACC1
-            }
-            else -> {
-                fill = C.alpha(0xFF000000.toInt(), a)
-                stroke = C.alpha(C.LINE, 255)
-            }
-        }
+        val look = IslandLook(prefs)
+        val fill = look.fill
+        val stroke = look.stroke
+        val text = look.text
         p.background = bg(fill, radius, maxOf(1, d(1f)), stroke)
         if (prefs.islandGlow && Build.VERSION.SDK_INT >= 21) p.elevation = d(6f).toFloat()
 
         val w = WaveView(this)
         w.style = prefs.islandIndicator.coerceIn(0, 2)
-        w.color = if (prefs.islandStyle == 2) C.ON_ACC else C.ACC1
-        p.addView(w, LinearLayout.LayoutParams(d(30f), d(22f)))
+        w.color = look.wave
+        cam = if (prefs.islandCamera && resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) cameraRect() else null
+        val hole = cam
+        val dp8 = (resources.displayMetrics.density * 8).toInt()
+        if (hole == null) {
+            p.addView(w, LinearLayout.LayoutParams(d(30f), d(22f)))
+        } else {
+            // две равные половины по бокам, между ними место под камеру
+            val left = LinearLayout(this)
+            left.gravity = Gravity.CENTER
+            left.addView(w, LinearLayout.LayoutParams(d(30f), d(22f)))
+            p.addView(left, LinearLayout.LayoutParams(d(64f), WRAP))
+            p.addView(View(this), LinearLayout.LayoutParams(hole.width() + dp8, 1))
+            p.setPadding(d(4f), d(3f), d(4f), d(3f))
+            p.minimumHeight = maxOf(d(30f), hole.height() + dp8)
+        }
         val t = TextView(this)
         t.setTextColor(text)
         t.textSize = 13f * sc
@@ -266,6 +405,11 @@ class IslandService : Service(), Dialogue.Listener {
         t.maxWidth = (resources.displayMetrics.widthPixels * 0.62f).toInt()
         val lpT = LinearLayout.LayoutParams(WRAP, WRAP)
         lpT.leftMargin = d(8f)
+        if (hole != null) {
+            lpT.width = d(64f)
+            lpT.leftMargin = 0
+            t.gravity = Gravity.CENTER
+        }
         p.addView(t, lpT)
         r.addView(p, LinearLayout.LayoutParams(WRAP, WRAP))
 
@@ -288,17 +432,24 @@ class IslandService : Service(), Dialogue.Listener {
 
         // поверх экрана блокировки окно можно показать только через службу доступности
         val a11y = AbobycAccess.inst
-        val useA11y = prefs.islandLock && a11y != null
+        val useA11y = a11y != null
         val wmx: WindowManager? = if (useA11y) (a11y?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) else wm
         val wtype = if (useA11y) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         val params = WindowManager.LayoutParams(
             WRAP, WRAP, wtype,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        params.x = prefs.islandX
-        params.y = if (prefs.islandY < 0) (resources.displayMetrics.density * 30).toInt() else prefs.islandY
+        position(params)
+        // разрешаем заходить в область выреза камеры
+        if (Build.VERSION.SDK_INT >= 28) {
+            params.layoutInDisplayCutoutMode =
+                if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= 30) params.setFitInsetsTypes(0)
         p.setOnTouchListener { _, e -> touch(e, params) }
 
         root = r
@@ -322,12 +473,15 @@ class IslandService : Service(), Dialogue.Listener {
         val t = label ?: return
         val idle = if (prefs.wake) "ABOBYC · скажите «" + (prefs.wakeWords.split(",").firstOrNull()?.trim() ?: "абобус") + "»" else "ABOBYC"
         when (Dialogue.state) {
-            Dialogue.State.LISTEN -> t.text = "Слушаю…"
-            Dialogue.State.THINK -> t.text = "Думаю…"
-            Dialogue.State.SPEAK -> t.text = "Отвечаю…"
+            Dialogue.State.LISTEN -> t.text = L.tr("Слушаю…")
+            Dialogue.State.THINK -> t.text = L.tr("Думаю…")
+            Dialogue.State.SPEAK -> t.text = L.tr("Отвечаю…")
             else -> t.text = idle
         }
-        t.visibility = if (prefs.islandCompact && Dialogue.state == Dialogue.State.IDLE) View.GONE else View.VISIBLE
+        t.visibility = if (prefs.islandCompact && Dialogue.state == Dialogue.State.IDLE) {
+            if (cam != null) View.INVISIBLE else View.GONE
+        } else View.VISIBLE
+        if (cam != null && Dialogue.state == Dialogue.State.IDLE) t.text = "ABOBYC"
     }
 
     private fun touch(e: MotionEvent, params: WindowManager.LayoutParams): Boolean {
@@ -344,13 +498,19 @@ class IslandService : Service(), Dialogue.Listener {
             MotionEvent.ACTION_MOVE -> {
                 val dx = e.rawX - downX
                 val dy = e.rawY - downY
-                if (!prefs.islandLock && (abs(dx) > 14f || abs(dy) > 14f)) {
+                if (!prefs.islandPinned && cam == null && (abs(dx) > 14f || abs(dy) > 14f)) {
                     moved = true
                     h.removeCallbacks(longRun)
-                    params.x = startX + dx.toInt()
+                    var x = startX + dx.toInt()
+                    // прилипание к центру по горизонтали, высота остаётся вашей
+                    if (abs(x) < resources.displayMetrics.density * 24) {
+                        if (params.x != 0) root?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        x = 0
+                    }
+                    params.x = x
                     params.y = maxOf(0, startY + dy.toInt())
                     try {
-                        wm?.updateViewLayout(root, params)
+                        (addedWm ?: wm)?.updateViewLayout(root, params)
                     } catch (ex: Exception) {
                     }
                 }

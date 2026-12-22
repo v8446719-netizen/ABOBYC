@@ -87,7 +87,8 @@ class MainActivity : Activity() {
     }
 
     private fun handleIntent(i: Intent) {
-        if (i.getBooleanExtra("listen", false)) {
+        if (i.getBooleanExtra("listen", false) || i.action == Intent.ACTION_ASSIST || i.action == Intent.ACTION_VOICE_COMMAND) {
+            i.action = null
             i.removeExtra("listen")
             ui.postDelayed({
                 openChat()
@@ -148,7 +149,7 @@ class MainActivity : Activity() {
     }
 
     fun toast(s: String) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, L.tr(s), Toast.LENGTH_SHORT).show()
     }
 
     fun copyText(t: String) {
@@ -383,7 +384,26 @@ class MainActivity : Activity() {
     }
 
     private fun chatMenu(c: ChatMeta) {
-        choiceDialog(c.title, listOf(if (c.pinned) "Открепить" else "Закрепить", "Переименовать", "Скопировать переписку", "Удалить"), -1) { i ->
+        sheet(c.title) { box, dismiss ->
+            val items = listOf(
+                "pin" to (if (c.pinned) "Открепить" else "Закрепить"),
+                "pencil" to "Переименовать",
+                "copy" to "Скопировать переписку",
+                "trash" to "Удалить"
+            )
+            for ((i, item) in items.withIndex()) {
+                val r = row(item.first, item.second, null, null) {
+                    dismiss()
+                    chatAction(c, i)
+                } as LinearLayout
+                r.setPadding(0, dp(7), 0, dp(7))
+                if (i == 3) ((r.getChildAt(1) as LinearLayout).getChildAt(0) as android.widget.TextView).setTextColor(0xFFFF6B6B.toInt())
+                box.addView(r)
+            }
+        }
+    }
+
+    private fun chatAction(c: ChatMeta, i: Int) {
             when (i) {
                 0 -> {
                     chats.pin(c.id, !c.pinned)
@@ -400,7 +420,6 @@ class MainActivity : Activity() {
                     showTab(0)
                 }
             }
-        }
     }
 
     // ---------- имя при первом запуске ----------
@@ -755,7 +774,7 @@ class MainActivity : Activity() {
         comp.setPadding(dp(10), dp(2), dp(10), dp(2))
 
         val input = EditText(this)
-        input.hint = "Сообщение"
+        input.hint = L.tr("Сообщение")
         input.setHintTextColor(C.SUB)
         input.setTextColor(C.TEXT)
         input.textSize = 15f
@@ -990,7 +1009,7 @@ class MainActivity : Activity() {
         }
 
         fun render() {
-            title.text = if (Dialogue.temporary) "Временный чат" else ""
+            title.text = if (Dialogue.temporary) L.tr("Временный чат") else ""
             msgs.removeAllViews()
             val l = Dialogue.messages
             if (l.isEmpty()) {
@@ -1061,7 +1080,7 @@ class MainActivity : Activity() {
             else -> "Доброй ночи"
         }
         val n = prefs.name
-        val t = tv(if (n.isNotEmpty()) hello + ", " + n else hello, 22f, C.TEXT, true)
+        val t = tv(Persona.greeting(), 22f, C.TEXT, true)
         t.setPadding(0, dp(14), 0, dp(4))
         t.gravity = Gravity.CENTER
         box.addView(t)

@@ -41,6 +41,15 @@ private fun Pages.applyPower(m: Int) {
 fun Pages.settingsItems(): List<SItem> {
     val l = ArrayList<SItem>()
 
+    l.add(SItem("Язык / Language", "Язык приложения / App language", "Русский или English", "язык приложения language english английский") { pre ->
+        chipsRow(pre + "Язык приложения / App language", listOf("Русский", "English"), prefs.appLang.coerceIn(0, 1)) {
+            if (it != prefs.appLang) {
+                prefs.appLang = it
+                a.recreate()
+            }
+        }
+    })
+
     val ai = "ИИ и ответы"
     l.add(SItem(ai, "Сервисы ИИ и ключи", "Выбор сервиса, бесплатные ключи, свой сервер",
         "ключ gemini groq openrouter cerebras zai nvidia модель сервис провайдер бесплатный локальный") { pre ->
@@ -96,8 +105,8 @@ fun Pages.settingsItems(): List<SItem> {
         }
     })
     l.add(SItem(call, "Показывать на экране блокировки", "Островок поверх заблокированного экрана", "блокировка заблокированный экран замок lock островок поверх") { pre ->
-        toggleRow("shield", pre + "Показывать на экране блокировки", "Нужна служба доступности", prefs.islandLock) {
-            prefs.islandLock = it
+        toggleRow("shield", pre + "Показывать на экране блокировки", "Нужна служба доступности", prefs.islandOnLock) {
+            prefs.islandOnLock = it
             if (it && AbobycAccess.inst == null) a.toast("Включите службу доступности ABOBYC: Профиль → Разрешения Android")
             IslandService.inst?.reloadLayout()
         }
@@ -105,8 +114,8 @@ fun Pages.settingsItems(): List<SItem> {
     l.add(SItem(call, "Оформление островка", "Размер, форма, цвет, положение", "остров стиль размер прозрачность") { pre ->
         menuRow("island", pre + "Оформление островка", "Размер, форма, цвет, положение") { a.push("Оформление островка") { islandStylePage() } }
     })
-    l.add(SItem(call, "Обращение «Абобус»", "Слушает слово вызова, пока работает островок", "слово вызова wake голосовой активация") { pre ->
-        toggleRow("mic", pre + "Обращение «Абобус»", "Слушает слово вызова, пока работает островок", prefs.wake) {
+    l.add(SItem(call, "Обращение «" + Persona.name + "»", "Слушает слово вызова, пока работает островок", "слово вызова wake голосовой активация") { pre ->
+        toggleRow("mic", pre + "Обращение «" + Persona.name + "»", "Слушает слово вызова, пока работает островок", prefs.wake) {
             prefs.wake = it
             Dialogue.setWake(it && IslandService.running)
         }
@@ -230,7 +239,16 @@ fun Pages.settingsItems(): List<SItem> {
 
 /** Экран «Настройки»: поиск сверху, ниже разделы. Найденные настройки можно менять прямо в результатах. */
 fun Pages.settingsPage(): View {
-    val items = settingsItems()
+    val items = settingsItems() + listOf(
+        Triple("Ждать команду", "время секунды тишина таймер", "mic"),
+        Triple("Пауза до конца фразы", "обрывает перебивает тишина", "mic"),
+        Triple("Шумоподавление", "шум фон микрофон умный слух", "wave"),
+        Triple("Слова вызова", "имя обращение абобус джарвис", "pencil")
+    ).map { t ->
+        SItem("Распознавание", t.first, "Открыть «Распознавание речи»", t.second) { pre ->
+            menuRow(t.third, pre + t.first, "Распознавание речи") { a.push("Распознавание речи") { recognitionPage() } }
+        }
+    }
     val col = vbox()
     val et = field("Найти настройку: например «ключ», «голос», «ошибки»", "")
     et.setSingleLine(true)
@@ -260,8 +278,14 @@ fun Pages.settingsPage(): View {
         }
         val words = q.split(Regex("\\s+")).filter { it.isNotEmpty() }
         val hits = items.filter { st ->
-            val hay = norm(st.section + " " + st.title + " " + st.sub + " " + st.keys)
-            words.all { hay.contains(it) }
+            val more = when (st.title) {
+                "Оформление островка" -> "размер цвет форма прозрачность скругление свечение положение закрепить перетащить компактный камера вырез центр"
+                "Голос и озвучка" -> "джарвис мику астра юки скорость высота тон имя"
+                "Оформление" -> "тема цвет акцент фон"
+                else -> ""
+            }
+            val hay = norm(st.section + " " + st.title + " " + st.sub + " " + st.keys + " " + more)
+            words.all { hay.contains(if (it.length > 4) it.dropLast(2) else it) }
         }
         if (hits.isEmpty()) {
             body.addView(hintText("Ничего не нашлось. Попробуйте другое слово, например «голос», «ключ», «память»."))

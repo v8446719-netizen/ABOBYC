@@ -182,7 +182,7 @@ object Ai {
         val mem = prefs.memory()
         val al = prefs.aliases()
         val sb = StringBuilder()
-        sb.append("Ты — ABOBYC, умный и дружелюбный голосовой ассистент на телефоне Android.").append(who)
+        sb.append("Ты — " + Persona.name + ", умный и дружелюбный голосовой ассистент на телефоне Android." + Persona.style()).append(who)
         sb.append(" Сейчас: ").append(now).append(". Город пользователя по умолчанию: ")
         sb.append(if (prefs.city.isNotEmpty()) prefs.city else "не задан").append(".\n")
         if (prefs.memoryOn && mem.isNotEmpty()) {
@@ -195,7 +195,10 @@ object Ai {
         when (prefs.replyLang) {
             1 -> sb.append("Всегда отвечай по-русски. ")
             2 -> sb.append("Always write the reply field in English. ")
-            else -> sb.append("Отвечай на том языке, на котором пишет пользователь (по умолчанию по-русски). ")
+            else -> sb.append(
+                if (prefs.appLang == 1) "The app language is English: write the reply field in English unless the user writes in another language. "
+                else "Отвечай на том языке, на котором пишет пользователь (по умолчанию по-русски). "
+            )
         }
         when (prefs.replyStyle) {
             0 -> sb.append("СТИЛЬ ОТВЕТА: очень коротко — одно-два предложения, без вступлений и списков, пока пользователь не попросит подробнее. ")
@@ -312,6 +315,7 @@ object Ai {
         x.err = err
         // неверный ключ или нет денег: не мешаем 30 минут
         if (needsKey && (code == 401 || code == 402 || code == 403)) x.deadUntil = now + 30L * 60L * 1000L
+        else if (!needsKey && code == 400) x.deadUntil = now + 10L * 60L * 1000L
         else if (code == -1) x.deadUntil = maxOf(x.deadUntil, now + 2L * 60L * 1000L)
     }
 
@@ -370,7 +374,7 @@ object Ai {
             2 -> "Отвечай подробно."
             else -> "Отвечай понятно, 2–4 предложения."
         }
-        return "Ты — ABOBYC, дружелюбный голосовой помощник на телефоне. Отвечай по-русски." + who + " " + len +
+        return "Ты — " + Persona.name + ", дружелюбный голосовой помощник на телефоне. Отвечай по-русски." + Persona.style() + who + " " + len +
             " Не придумывай действия и не пиши JSON — только текст ответа."
     }
 
@@ -504,7 +508,7 @@ object Ai {
     }
 
     /** Порядок попыток. needVision — только сервисы, которые понимают картинки. */
-    private val prio = listOf("gemini", "groq", "cerebras", "openrouter", "zai", "github", "hf", "siliconflow", "mistral", "nvidia", "deepseek", "llm7", "poll", "ovh", "kilo")
+    private val prio = listOf("gemini", "groq", "cerebras", "openrouter", "zai", "github", "hf", "siliconflow", "mistral", "nvidia", "deepseek", "kilo", "llm7", "ovh", "poll")
 
     /** Автоматический порядок: сначала то, что недавно отвечало и быстрее, неработающее — в конец. */
     private fun autoChain(prefs: Prefs, needVision: Boolean): List<Provider> {
@@ -532,6 +536,7 @@ object Ai {
             if ((cool[p.id] ?: 0L) > now) s += 5000
             if (x != null && x.deadUntil > now) s += 20000
             if (p.id == "local") s = -1000
+            if (p.id == sel && (cool[p.id] ?: 0L) <= now && (x == null || x.deadUntil <= now)) s = -2000
             s
         }
         return l.sortedBy { score(it) }
@@ -548,7 +553,7 @@ object Ai {
                 if (out.any { it.id == p.id } || p.id == "custom" || p.id == "local" || !p.needsKey) continue
                 if (prefs.keyFor(p.id).isNotBlank()) out.add(p)
             }
-            for (id in listOf("poll", "ovh", "llm7", "kilo")) {
+            for (id in listOf("kilo", "llm7", "ovh", "poll")) {
                 if (out.none { it.id == id }) out.add(byId(id))
             }
         }

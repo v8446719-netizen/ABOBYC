@@ -149,7 +149,7 @@ class AbobycAccess : AccessibilityService() {
         super.onServiceConnected()
         inst = this
         // островок на экране блокировки появляется через службу доступности — перестроим его
-        if (Prefs(applicationContext).islandLock) IslandService.inst?.reloadLayout()
+        IslandService.inst?.reloadLayout()
     }
 
     private val liveThread = android.os.HandlerThread("abobyc-live").also { it.start() }
@@ -190,6 +190,7 @@ class AbobycAccess : AccessibilityService() {
             }
         }
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            IslandService.inst?.poke()
             val p = e.packageName?.toString() ?: return
             if (transient(p) || p == packageName) return
             fgPkg = p
@@ -209,6 +210,7 @@ class AbobycAccess : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         inst = null
+        IslandService.inst?.reloadLayout()
         return super.onUnbind(intent)
     }
 

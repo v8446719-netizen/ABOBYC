@@ -11,6 +11,7 @@ data class Reminder(val id: Int, val at: Long, val text: String)
 /** Все настройки приложения. Хранятся только на телефоне. */
 class Prefs(ctx: Context) {
     private val sp = ctx.applicationContext.getSharedPreferences("abobyc", Context.MODE_PRIVATE)
+    init { Persona.app = ctx.applicationContext }
 
     private fun str(k: String, d: String): String = sp.getString(k, d) ?: d
     private fun bool(k: String, d: Boolean): Boolean = sp.getBoolean(k, d)
@@ -20,6 +21,18 @@ class Prefs(ctx: Context) {
     private fun putB(k: String, v: Boolean) { sp.edit().putBoolean(k, v).apply() }
     private fun putI(k: String, v: Int) { sp.edit().putInt(k, v).apply() }
     private fun putF(k: String, v: Float) { sp.edit().putFloat(k, v).apply() }
+
+    /** Язык приложения: 0 русский, 1 English. */
+    var appLang: Int
+        get() = int("app_lang", 0)
+        set(v) {
+            putI("app_lang", v)
+            L.en = v == 1
+        }
+
+    init {
+        L.en = int("app_lang", 0) == 1
+    }
 
     // ---------- профиль ----------
     var name: String
@@ -155,7 +168,13 @@ class Prefs(ctx: Context) {
         set(v) = putB("wake", v)
 
     var wakeWords: String
-        get() = sp.getString("wake_words", null) ?: "абобус, абобыч"
+        get() {
+            val own = sp.getString("wake_words", null).orEmpty()
+            // свои слова остаются, имена помощников заменяются именем текущего голоса
+            val names = Persona.NAMES.split("|")
+            val mine = own.split(",", ";").map { it.trim() }.filter { it.isNotEmpty() && it.lowercase() !in names }
+            return (listOf(Persona.words) + mine).joinToString(", ")
+        }
         set(v) = putS("wake_words", v)
 
     // ---------- голос ----------
@@ -163,11 +182,12 @@ class Prefs(ctx: Context) {
         get() = bool("speak", true)
         set(v) = putB("speak", v)
 
-    /** Идентификатор голоса: irina, denis, dmitri, ruslan, … или sys:<имя>. */
+    /** Идентификатор голоса: jarvis, miku, astra, yuki или sys:<имя>. */
     var voiceKey: String
-        get() = sp.getString("voice_key", null) ?: when (sp.getInt("voice", 0)) {
-            1 -> "dmitri"
-            else -> "irina"
+        get() {
+            val k = sp.getString("voice_key", null) ?: return "jarvis"
+            // Голос из старой версии, которого больше нет, заменяется на Джарвиса
+            return if (k.startsWith("sys:") || Neural.byKey(k) != null) k else "jarvis"
         }
         set(v) = putS("voice_key", v)
 
@@ -195,21 +215,43 @@ class Prefs(ctx: Context) {
         get() = int("island_mode", 0)
         set(v) = putI("island_mode", v)
 
-    var islandPinned: Boolean
-        get() = bool("island_pinned", true)
-        set(v) = putB("island_pinned", v)
 
     var islandScale: Float
         get() = flt("isl_s", 1f)
         set(v) = putF("isl_s", v)
 
+    /** Своё положение: 0 приложения, 1 рабочий стол, 2 экран блокировки. */
+    private fun zk(k: String): String = if (IslandRules.zone == 0) k else k + IslandRules.zone
+
     var islandX: Int
-        get() = int("isl_x", 0)
-        set(v) = putI("isl_x", v)
+        get() = int(zk("isl_x"), int("isl_x", 0))
+        set(v) = putI(zk("isl_x"), v)
 
     var islandY: Int
-        get() = int("isl_y", -1)
-        set(v) = putI("isl_y", v)
+        get() = int(zk("isl_y"), int("isl_y", -1))
+        set(v) = putI(zk("isl_y"), v)
+
+    fun resetIslandPos() {
+        for (z in listOf("", "1", "2")) {
+            putI("isl_x" + z, 0)
+            putI("isl_y" + z, -1)
+        }
+    }
+
+    /** Островок поверх экрана блокировки (через службу доступности). */
+    var islandOnLock: Boolean
+        get() = bool("island_lock", false)
+        set(v) = putB("island_lock", v)
+
+    /** Островок вокруг камеры, закреплён там. */
+    var islandCamera: Boolean
+        get() = bool("island_camera", false)
+        set(v) = putB("island_camera", v)
+
+    /** Закрепить: без перетаскивания. */
+    var islandPinned: Boolean
+        get() = bool("island_pinned", false)
+        set(v) = putB("island_pinned", v)
 
     /** 0 чёрный, 1 стекло, 2 акцент, 3 контур. */
     var islandStyle: Int
@@ -299,10 +341,6 @@ class Prefs(ctx: Context) {
         get() = bool("ai_auto", true)
         set(v) = putB("ai_auto", v)
 
-    /** Островок поверх экрана блокировки (через службу доступности). */
-    var islandLock: Boolean
-        get() = bool("island_lock", false)
-        set(v) = putB("island_lock", v)
 
     /** ИИ понимает свободную речь (любой порядок слов, лишние слова). */
     var aiFirst: Boolean

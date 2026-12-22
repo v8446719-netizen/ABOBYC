@@ -59,7 +59,7 @@ class Chats(ctx: Context) {
     fun touch(id: String, title: String, ts: Long) {
         val l = list().filter { it.id != id }.toMutableList()
         val old = list().firstOrNull { it.id == id }
-        l.add(ChatMeta(id, if (title.isNotEmpty()) title else (old?.title ?: "Новый чат"), ts, old?.pinned ?: false))
+        l.add(ChatMeta(id, if (old != null && old.title.isNotEmpty() && old.title != "Новый чат") old.title else title.ifEmpty { "Новый чат" }, ts, old?.pinned ?: false))
         writeIndex(l)
     }
 

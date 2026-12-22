@@ -122,7 +122,7 @@ fun grad(c1: Int, c2: Int, radiusPx: Int): GradientDrawable {
 
 fun Context.tv(text: String, sp: Float = 15f, color: Int = C.TEXT, bold: Boolean = false): TextView {
     val t = TextView(this)
-    t.text = text
+    t.text = L.tr(text)
     t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
     t.setTextColor(color)
     if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
@@ -583,7 +583,7 @@ fun Context.sheet(titleText: String?, build: (LinearLayout, () -> Unit) -> Unit)
 
 fun Context.field(hint: String, init: String, multi: Boolean = false): EditText {
     val et = EditText(this)
-    et.hint = hint
+    et.hint = L.tr(hint)
     et.setText(init)
     et.setHintTextColor(C.SUB)
     et.setTextColor(C.TEXT)
@@ -654,21 +654,43 @@ fun Context.choiceDialog(title: String, options: List<String>, current: Int, onP
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         for ((i, o) in options.withIndex()) {
+            val on = i == current
             val r = LinearLayout(this)
             r.orientation = LinearLayout.HORIZONTAL
             r.gravity = Gravity.CENTER_VERTICAL
-            r.setPadding(dp(4), dp(12), dp(4), dp(12))
-            val rv = RadioView(this, i == current)
-            r.addView(rv)
-            val t = tv(o, 16f, C.TEXT)
-            val tl = LinearLayout.LayoutParams(0, WRAP, 1f)
-            tl.leftMargin = dp(14)
-            r.addView(t, tl)
+            r.setPadding(dp(14), dp(13), dp(14), dp(13))
+            r.background = bg(if (on) C.alpha(C.ACC1, 45) else C.alpha(C.TEXT, 14), dp(18), if (on) dp(1) else 0, C.ACC1)
+            val red = o.startsWith("Удалить")
+            val color = if (red) 0xFFFF6B6B.toInt() else C.TEXT
+            // в списке действий (без выбранного пункта) у каждого свой значок
+            if (current < 0) {
+                val name = when {
+                    red -> "trash"
+                    o.startsWith("Копир") || o.startsWith("Скопир") -> "copy"
+                    o.startsWith("Поделиться") -> "share"
+                    o.startsWith("Запомнить") -> "brain"
+                    o.startsWith("Озвуч") || o.startsWith("Прочитать") -> "volume"
+                    o.startsWith("Измен") || o.startsWith("Редакт") || o.startsWith("Переимен") -> "pencil"
+                    o.startsWith("Повтор") -> "refresh"
+                    o.startsWith("Сохран") || o.startsWith("Скачать") -> "download"
+                    title == "Контакт" -> "user"
+                    else -> "chev"
+                }
+                val iv = IconView(this, name, if (red) color else C.ACC1)
+                val il = LinearLayout.LayoutParams(dp(22), dp(22))
+                il.rightMargin = dp(14)
+                r.addView(iv, il)
+            }
+            r.addView(tv(o, 16f, color, on), LinearLayout.LayoutParams(0, WRAP, 1f))
+            if (on) r.addView(IconView(this, "check", C.ACC1), LinearLayout.LayoutParams(dp(20), dp(20)))
             r.setOnClickListener {
                 dismiss()
                 onPick(i)
             }
-            col.addView(r, LinearLayout.LayoutParams(MATCH, WRAP))
+            r.press()
+            val rl = LinearLayout.LayoutParams(MATCH, WRAP)
+            rl.topMargin = dp(8)
+            col.addView(r, rl)
         }
         sc.addView(col, FrameLayout.LayoutParams(MATCH, WRAP))
         box.addView(sc, LinearLayout.LayoutParams(MATCH, WRAP))

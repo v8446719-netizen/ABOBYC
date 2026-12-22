@@ -81,12 +81,15 @@ fun Pages.islandStylePage(): View {
             prefs.islandCompact = it
             apply()
         },
-        toggleRow("lock", "Закрепить на месте", "Выключает перетаскивание", prefs.islandPinned) { prefs.islandPinned = it },
+        toggleRow("island", "Встроить вокруг камеры", "Островок обнимает камеру и закрепляется там. Нужна служба доступности", prefs.islandCamera) {
+            prefs.islandCamera = it
+            IslandService.inst?.reloadLayout()
+        },
+        toggleRow("lock", "Закрепить на месте", "Выключает перетаскивание. Без этого перетащите островок отдельно на рабочем столе, в приложении и на блокировке", prefs.islandPinned) { prefs.islandPinned = it },
         menuRow("refresh", "Вернуть на место по умолчанию", null) {
             val s = IslandService.inst
             if (s != null) s.resetPosition() else {
-                prefs.islandX = 0
-                prefs.islandY = -1
+                prefs.resetIslandPos()
             }
             a.toast("Готово")
         }
@@ -128,13 +131,23 @@ fun Pages.islandAppsPage(): View {
     val rows = ArrayList<View>()
     for (ap in apps) {
         val rule = rules[ap.second] ?: 0
-        val r = valueRow(null, ap.first, names[rule.coerceIn(0, 2)]) {
+        // у одинаковых названий показываем конец имени пакета
+        val title = if (apps.count { it.first == ap.first } > 1) ap.first + " (" + ap.second.substringAfterLast('.') + ")" else ap.first
+        val r = valueRow(null, title, names[rule.coerceIn(0, 2)]) {
             choiceDialog(ap.first, names, rule.coerceIn(0, 2)) { i ->
                 prefs.setAppRule(ap.second, i)
                 IslandService.inst?.evaluate()
                 a.refreshTop()
             }
         }
+        val icon = android.widget.ImageView(this)
+        try {
+            icon.setImageDrawable(pm.getApplicationIcon(ap.second))
+        } catch (e: Exception) {
+        }
+        val lp = LinearLayout.LayoutParams(dp(36), dp(36))
+        lp.rightMargin = dp(8)
+        (r as LinearLayout).addView(icon, 0, lp)
         rows.add(r)
     }
     col.addView(group(rows))
@@ -153,7 +166,7 @@ fun Pages.recognitionPage(): View {
         prefs.noise = it
     })
     col.addView(card(vbox().also {
-        it.addView(sliderRow("Ждать команду", 5, 30, prefs.listenSeconds, { v -> "$v с" }) { v -> prefs.listenSeconds = v })
+        it.addView(sliderRow("Ждать команду", 1, 30, prefs.listenSeconds, { v -> "$v с" }) { v -> prefs.listenSeconds = v })
         it.addView(sliderRow("Пауза до конца фразы", 7, 30, prefs.endSilenceMs / 100, { v -> String.format(Locale.US, "%.1f с", v / 10f) }) { v ->
             prefs.endSilenceMs = v * 100
         })
@@ -165,7 +178,7 @@ fun Pages.recognitionPage(): View {
     ))
     col.addView(sectionLabel("Слово вызова"))
     col.addView(group(
-        toggleRow("mic", "Обращение по имени", "Скажите «абобус, …» — работает вместе с островком", prefs.wake) {
+        toggleRow("mic", "Обращение по имени", "Скажите «" + Persona.name + ", …» — работает вместе с островком", prefs.wake) {
             prefs.wake = it
             Dialogue.setWake(it && IslandService.running)
         },
@@ -200,7 +213,7 @@ fun Pages.voicePage(): View {
         val rv = RadioView(this, on)
         val r = row(null, v.name, v.desc, rv) {
             prefs.voiceKey = v.key
-            Speaker.say("Привет! Так звучит этот голос.")
+            Speaker.say(Persona.greeting())
             a.refreshTop()
         }
         rows.add(r)
@@ -214,7 +227,7 @@ fun Pages.voicePage(): View {
         Speaker.say("Сегодня хороший день. Температура плюс двадцать градусов, заряд батареи восемьдесят процентов.")
     }))
     col.addView(hintText(
-        "Нейроголоса работают без интернета и встроены в приложение. Если в списке нет «Дениса» или «Руслана», эти голоса не вошли в сборку — тогда доступны остальные."
+        "Нейроголоса работают без интернета и встроены в приложение. Голоса Джарвис, Мику, Астра и Пятница — это стилизации, а не голоса оригинальных персонажей."
     ))
     return col
 }

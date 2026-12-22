@@ -176,7 +176,7 @@ object Dialogue {
         if (wakeOn) main.postDelayed({ resumeWake() }, 700L)
     }
 
-    private val stopWords = Regex("^(?:абобус |абобыч )?(?:стоп|хватит|отмена|отмени|замолчи|молчи|тихо|прекрати)[.! ]*$", RegexOption.IGNORE_CASE)
+    private val stopWords = Regex("^(?:(?:${Persona.NAMES}) )?(?:стоп|хватит|отмена|отмени|замолчи|молчи|тихо|прекрати)[.! ]*$", RegexOption.IGNORE_CASE)
 
     private fun onHeard(t: String) {
         val text = t.trim()
@@ -431,6 +431,9 @@ object Dialogue {
             voiceTurn = true
             setState(State.LISTEN)
             submit(rest, true)
+        } else if (prefs.speak) {
+            setState(State.LISTEN)
+            Speaker.say(Persona.ready()) { main.post { listen() } }
         } else {
             listen()
         }
