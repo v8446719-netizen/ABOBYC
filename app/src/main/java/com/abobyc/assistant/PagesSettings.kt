@@ -33,10 +33,44 @@ fun Pages.themePage(): View {
     }
     col.addView(group(rows))
     col.addView(sectionLabel("Фон"))
-    col.addView(chipsRow("Фон приложения", listOf("Чистый чёрный", "Сияние"), prefs.bgStyle) {
-        prefs.bgStyle = it
-        a.recreateTheme()
+    fun pickOwn() {
+        a.pickContent("*/*") { uri ->
+            if (uri != null) {
+                a.toast("Загружаю фон…")
+                val app = a.applicationContext
+                Thread {
+                    val ok = UserBg.save(app, uri)
+                    a.runOnUiThread {
+                        if (ok) {
+                            prefs.bgStyle = 4
+                            a.recreateTheme()
+                        } else a.toast("Не получилось открыть файл (картинка или видео до 150 МБ)")
+                    }
+                }.start()
+            }
+        }
+    }
+    col.addView(chipsRow("Фон приложения", listOf("Чистый чёрный", "Сияние", "Мрамор", "Туман", "Своя"), prefs.bgStyle) {
+        if (it == 4 && !UserBg.exists(a)) pickOwn()
+        else {
+            prefs.bgStyle = it
+            a.recreateTheme()
+        }
     })
+    col.addView(pillBtn("Выбрать картинку или видео", "plus") { pickOwn() })
+    col.addView(hintText("Подойдут фото, GIF, WebP и видео MP4 или WebM до 150 МБ. Видео идёт без звука. Анимация GIF и WebP работает с Android 9."))
+    if (prefs.bgStyle == 4) {
+        col.addView(group(
+            toggleRow("sparkle", "Оживить фото", "Картинка плавно течёт. На гифки и видео не влияет", prefs.bgMove) {
+                prefs.bgMove = it
+                a.recreateTheme()
+            },
+            chipsRow("Затемнение", listOf("Слабое", "Среднее", "Сильное"), prefs.bgDim.coerceIn(0, 2)) {
+                prefs.bgDim = it
+                a.recreateTheme()
+            }
+        ))
+    }
     col.addView(hintText("Тема меняет цвет акцентов, кнопок и островка. Оформление самого островка — Вызов → Оформление островка."))
     col.addView(sectionLabel("Чат"))
     col.addView(chipsRow("Размер текста в чате", listOf("Компактный", "Обычный", "Крупный"), prefs.chatSize.coerceIn(0, 2)) { prefs.chatSize = it })
@@ -200,6 +234,9 @@ fun Pages.recognitionPage(): View {
 // ---------- Голос ----------
 
 fun Pages.voicePage(): View {
+    // оба голоса грузим заранее: выбранный заговорит сразу
+    Neural.warm(a, "jarvis")
+    Neural.warm(a, "miku")
     val col = vbox()
     col.addView(group(
         toggleRow("volume", "Озвучивать ответы", null, prefs.speak) { prefs.speak = it },
@@ -213,7 +250,8 @@ fun Pages.voicePage(): View {
         val rv = RadioView(this, on)
         val r = row(null, v.name, v.desc, rv) {
             prefs.voiceKey = v.key
-            Speaker.say(Persona.greeting())
+            IslandService.inst?.evaluate()
+            Speaker.say("Привет! Так звучит этот голос.")
             a.refreshTop()
         }
         rows.add(r)
@@ -278,9 +316,46 @@ fun Pages.aiPage(): View {
         }
     ))
 
+    col.addView(group(
+        toggleRow("sparkle", "ИИ составляет описание картинки", "Выключите, и запрос уйдёт точно так, как вы написали", prefs.imagePromptAi) { prefs.imagePromptAi = it },
+        toggleRow("sparkle", "Мои ключи помогают с картинками", "Выключите, чтобы не тратить ключи и деньги на картинки", prefs.imageKeys) { prefs.imageKeys = it }
+    ))
+    col.addView(hintText("Картинки: ключи Gemini, SiliconFlow, OpenRouter, NVIDIA, Z.ai и Hugging Face пробуются первыми. NVIDIA и Z.ai только рисуют, фото не меняют. Если на аккаунте есть платный баланс, за картинки могут списать деньги."))
+
     col.addView(sectionLabel("Локальный ИИ на телефоне"))
     col.addView(group(
-        toggleRow("bolt", "Использовать локальный сервер", "Если запущен — отвечает первым, без интернета", prefs.useLocal) {
+        *LocalLlm.models.map { m ->
+            menuRow("brain", m.title, LocalLlm.status(m)) {
+                if (LocalLlm.has(m)) {
+                    sheet(m.title) { box, dismiss ->
+                        box.addView(hintText("Выбрать эту модель или удалить и освободить " + m.gb + "?"))
+                        dialogButtons(box, "Выбрать", "Отмена", dismiss, {
+                            LocalLlm.select(m)
+                            prefs.useLocal = true
+                            dismiss()
+                            a.refreshTop()
+                        }, "Удалить", {
+                            LocalLlm.delete(m)
+                            a.refreshTop()
+                        })
+                    }
+                } else if (LocalLlm.busy(m)) {
+                    a.toast(LocalLlm.status(m))
+                    a.refreshTop()
+                } else {
+                    sheet(m.title) { box, dismiss ->
+                        box.addView(hintText("Скачать " + m.gb + "? Лучше по Wi-Fi. Нужно: " + m.need + ". Отвечает на вопросы без интернета, действиями не управляет."))
+                        dialogButtons(box, "Скачать", "Отмена", dismiss, {
+                            LocalLlm.download(m)
+                            prefs.useLocal = true
+                            dismiss()
+                            a.refreshTop()
+                        })
+                    }
+                }
+            }
+        }.toTypedArray(),
+        toggleRow("bolt", "Использовать локальный ИИ", "Отвечает первым, без интернета", prefs.useLocal) {
             prefs.useLocal = it
             Ai.resetLocalCache()
         },
@@ -311,8 +386,7 @@ fun Pages.aiPage(): View {
         }
     ))
     col.addView(hintText(
-        "Запуск в Termux: bash ~/abobyc/termux/local-ai.sh (первый раз ставит llama.cpp и модель Qwen, потом достаточно «bash ~/abobyc/termux/local-ai.sh start»). " +
-            "Нужно ~2 ГБ места и 3+ ГБ ОЗУ. Выберите «Локальный ИИ» в списке сервисов или включите «Локальный ИИ первым». Ответы медленнее серверных, зато без интернета."
+        "Встроенному ИИ Termux не нужен: скачайте модель один раз. Адрес и модель сервера нужны только тем, кто сам запускает сервер."
     ))
     col.addView(group(
         menuRow("play", "Проверить ответ ИИ", "Покажет время ответа") { aiTest() }

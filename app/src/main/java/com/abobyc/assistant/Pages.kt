@@ -6,6 +6,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import java.util.concurrent.atomic.AtomicBoolean
+import android.widget.ProgressBar
+import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -160,7 +163,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             toggleRow("wave", "Продолжать голосовой ввод", "После ответа снова слушает команду", prefs.continueVoice) { prefs.continueVoice = it },
             toggleRow("volume", "Озвучивать ответы", "Голос выбирается в Профиль → Настройки", prefs.speak) { prefs.speak = it },
             menuRow("play", "Проверить голос", "Произнесёт короткую фразу") {
-                Speaker.say(Persona.greeting())
+                Speaker.say(Persona.greet(prefs.name))
             }
         ))
 
@@ -182,17 +185,13 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         return col
     }
 
-    /** Делает ABOBYC цифровым помощником: сначала системное окно выбора роли, потом настройки. */
+    /** Открывает настройки цифрового помощника. Окно выбора роли не годится: Android не даёт запрашивать роль помощника. */
     fun openAssistSettings() {
         if (Build.VERSION.SDK_INT >= 29) {
             try {
                 val rm = a.getSystemService(android.app.role.RoleManager::class.java)
-                if (rm != null && rm.isRoleAvailable("android.app.role.ASSISTANT")) {
-                    if (rm.isRoleHeld("android.app.role.ASSISTANT")) {
-                        a.toast("ABOBYC уже выбран цифровым помощником. Удерживайте «Домой» или кнопку питания")
-                        return
-                    }
-                    a.startActivityForResult(rm.createRequestRoleIntent("android.app.role.ASSISTANT"), 78)
+                if (rm != null && rm.isRoleHeld("android.app.role.ASSISTANT")) {
+                    a.toast("ABOBYC уже выбран цифровым помощником. Удерживайте «Домой» или кнопку питания")
                     return
                 }
             } catch (e: Exception) {
@@ -742,14 +741,39 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
     }
 
     private fun startUpdate() {
-        try {
-            Updater.download(this)
-            a.toast("Загрузка началась. Когда закончится, нажмите на уведомление и установите.")
-        } catch (e: Exception) {
+        // без этого разрешения Android не даст приложению установить обновление
+        if (!packageManager.canRequestPackageInstalls()) {
+            a.toast("Разрешите установку из ABOBYC и нажмите кнопку ещё раз")
             try {
-                a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updater.APK_URL)))
-            } catch (e2: Exception) {
-                a.toast("Не удалось скачать обновление")
+                a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            } catch (e: Exception) {
+                a.toast("Откройте настройки Android: установка неизвестных приложений")
+            }
+            return
+        }
+        val cancel = AtomicBoolean(false)
+        var status: TextView? = null
+        var bar: ProgressBar? = null
+        val dialog = a.sheet("Обновление") { box, _ ->
+            val t = a.tv("Скачиваю…", 15f, C.MID)
+            val p = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal)
+            p.max = 100
+            p.progressTintList = ColorStateList.valueOf(C.ACC1)
+            box.addView(t)
+            box.addView(p, LinearLayout.LayoutParams(MATCH, WRAP))
+            status = t
+            bar = p
+        }
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.setOnDismissListener { cancel.set(true) }
+        Updater.fetch(this, cancel, { pct ->
+            bar?.progress = pct
+            status?.text = "Скачиваю… $pct%"
+        }) { file, error ->
+            if (!a.isFinishing && !a.isDestroyed) {
+                dialog.dismiss()
+                if (file != null) Updater.install(this, file) { a.toast(it) }
+                else a.toast(error ?: "Не удалось скачать обновление")
             }
         }
     }

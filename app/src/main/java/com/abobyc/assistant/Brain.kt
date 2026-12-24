@@ -154,6 +154,9 @@ object Brain {
             val explicit = Regex("сообщени|последн|письм|смс", RegexOption.IGNORE_CASE).containsMatchIn(raw)
             if (explicit || (accx != null && !accx.ownFront())) return ChatAssist.run(ctx, prefs, ca, say)
         }
+        if (Regex("^(?:(?:нет|блин|стоп)[,\\s]+)?(?:не то(?: (?:сделал|открыл))?|неправильно|не так|ты ошибся|ты ошиблась)[.!\\s]*$", RegexOption.IGNORE_CASE).matches(raw.trim()) && Lessons.rejectLast(ctx)) {
+            return "Понял, запомнил ошибку. В следующий раз пойду другим путём."
+        }
         val gm = Gram.match(raw)
         if (gm != null) return Gram.run(ctx, prefs, gm, say)
         if (Solver.match(raw)) return Solver.run(ctx, prefs, raw, say)
@@ -188,7 +191,7 @@ object Brain {
     private val fillerWords = Regex("(^|\\s)(человек[а-я]*|пользовател[а-я]*|юзер[а-я]*|контакт[а-я]*|собеседник[а-я]*)(\\s|$)|@", RegexOption.IGNORE_CASE)
 
     private val sureKinds = setOf(
-        "SAY", "HELP", "TORCH", "ALARM", "ALARMS_UI", "TIMER", "TIMER_UI", "REMIND", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET",
+        "SAY", "HELP", "SCREEN_AWAKE", "SCREEN_TIMEOUT", "TORCH", "ALARM", "ALARMS_UI", "TIMER", "TIMER_UI", "REMIND", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET",
         "VOL_DELTA", "SETTING", "DND", "MEDIA", "NAV", "SCROLL", "CALL", "TIME", "DATE", "BATTERY", "CALC", "WAIT", "NOTE",
         "NOTES_SHOW", "NOTES_CLEAR", "COPY", "PICK", "SEND", "OPEN_CHAT", "REMEMBER"
     )
@@ -253,7 +256,7 @@ object Brain {
         if (sc.isNotEmpty()) extra.add(sc)
         if (sim.isNotEmpty()) extra.add("Приложения, похожие на сказанное: " + sim.joinToString("; "))
         val user = if (extra.isEmpty()) text else text + "\n\n[" + extra.joinToString("]\n[") + "]"
-        val r = Ai.complete(prefs, Ai.system(prefs), hist, user, null, if (soft) 30000L else 80000L)
+        val r = Ai.complete(prefs, Ai.system(prefs), hist, user, null, if (soft) 9000L else 60000L)
         val txt = r.first ?: return if (soft) null else "⚠ " + (r.second ?: "ИИ не ответил")
         val res = Ai.parsePlanPublic(txt)
         if (res.actions.isEmpty()) {
@@ -336,7 +339,7 @@ object Brain {
                 val acc = AbobycAccess.inst
                 if (slow.contains(a.kind)) {
                     if (acc != null) {
-                        acc.settle(if (a.kind == "OPEN") 600L else 1600L, if (a.kind == "OPEN") 250L else 350L)
+                        acc.settle(if (a.kind == "OPEN") 500L else 1100L, if (a.kind == "OPEN") 180L else 220L)
                     } else {
                         Thread.sleep(1600)
                     }

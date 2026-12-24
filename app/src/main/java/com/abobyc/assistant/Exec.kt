@@ -166,6 +166,21 @@ object Exec {
                 return Res(true, msg)
             }
 
+            "SCREEN_AWAKE", "SCREEN_TIMEOUT" -> {
+                if (!Settings.System.canWrite(ctx)) {
+                    start(ctx, Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + ctx.packageName)))
+                    return Res(false, "Разрешите изменение системных настроек, затем повторите команду")
+                }
+                val cr = ctx.contentResolver
+                val want = if (a.kind == "SCREEN_AWAKE") Int.MAX_VALUE else a.n.coerceIn(15, 86400) * 1000
+                Settings.System.putInt(cr, Settings.System.SCREEN_OFF_TIMEOUT, want)
+                // проверяем, что телефон действительно принял значение
+                Thread.sleep(400)
+                val now = Settings.System.getInt(cr, Settings.System.SCREEN_OFF_TIMEOUT, 0)
+                if (now != want) return Res(false, "Телефон не дал это поставить, сейчас экран гаснет через " + hms(now / 1000))
+                return Res(true, if (a.kind == "SCREEN_AWAKE") "Экран больше не будет гаснуть сам" else "Экран будет гаснуть через " + hms(want / 1000))
+            }
+
             "BRIGHT_SET", "BRIGHT_DELTA" -> {
                 if (!Settings.System.canWrite(ctx)) {
                     val i = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + ctx.packageName))

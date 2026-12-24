@@ -33,10 +33,10 @@ jobs:
           B=https://github.com/k2-fsa/sherpa-onnx/releases/download
           mkdir -p app/libs app/src/main/assets
           curl -fL -o app/libs/sherpa-onnx.aar $B/v1.12.10/sherpa-onnx-1.12.10.aar
-          # Две сжатые (int8) модели: на них построены все четыре голоса
+          # Две полные модели (без сжатия, речь чище): на них построены все четыре голоса
           for m in irina dmitri; do
-            curl -fL $B/tts-models/vits-piper-ru_RU-$m-medium-int8.tar.bz2 | tar xj -C app/src/main/assets
-            mv app/src/main/assets/vits-piper-ru_RU-$m-medium-int8 app/src/main/assets/voice-$m
+            curl -fL $B/tts-models/vits-piper-ru_RU-$m-medium.tar.bz2 | tar xj -C app/src/main/assets
+            mv app/src/main/assets/vits-piper-ru_RU-$m-medium app/src/main/assets/voice-$m
           done
           # Английский режим: те же русские голоса, но текст разбирается по правилам английского
           pip install --break-system-packages onnx
@@ -57,7 +57,7 @@ jobs:
           rm -rf app/src/main/assets/voice-dmitri/espeak-ng-data
           find app/src/main/assets/espeak-ng-data -maxdepth 1 -name '*_dict' ! -name ru_dict ! -name en_dict -delete
       - name: Build release APK
-        run: gradle assembleRelease
+        run: gradle assembleRelease -Pandroid.useAndroidX=true
 
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk ABOBYC.apk

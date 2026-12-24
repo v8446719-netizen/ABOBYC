@@ -162,6 +162,7 @@ class IslandService : Service(), Dialogue.Listener {
                 hideMenu()
                 action()
             }
+            t.press()
             box.addView(t)
         }
         if (cam == null) {
@@ -202,7 +203,7 @@ class IslandService : Service(), Dialogue.Listener {
             evaluate()
             // при выключенном экране проверяем реже, чтобы беречь батарею
             val on = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
-            h.postDelayed(this, if (on) 250L else 1000L)
+            h.postDelayed(this, if (on) 600L else 2000L)
         }
     }
 
@@ -471,7 +472,7 @@ class IslandService : Service(), Dialogue.Listener {
 
     private fun refreshLabel() {
         val t = label ?: return
-        val idle = if (prefs.wake) "ABOBYC · скажите «" + (prefs.wakeWords.split(",").firstOrNull()?.trim() ?: "абобус") + "»" else "ABOBYC"
+        val idle = if (prefs.wake) "ABOBYC · скажите «" + (if (Persona.wakeWords().isNotEmpty()) Persona.name else prefs.wakeWords.split(",").first().trim()) + "»" else "ABOBYC"
         when (Dialogue.state) {
             Dialogue.State.LISTEN -> t.text = L.tr("Слушаю…")
             Dialogue.State.THINK -> t.text = L.tr("Думаю…")
@@ -520,6 +521,7 @@ class IslandService : Service(), Dialogue.Listener {
                 if (moved) {
                     prefs.islandX = params.x
                     prefs.islandY = params.y
+                    refreshLabel()
                 } else if (!longFired && e.actionMasked == MotionEvent.ACTION_UP) {
                     card?.visibility = View.GONE
                     Dialogue.toggleListen()

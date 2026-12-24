@@ -32,6 +32,8 @@ class Prefs(ctx: Context) {
 
     init {
         L.en = int("app_lang", 0) == 1
+        LocalLlm.app = ctx.applicationContext
+        Persona.key = sp.getString("voice_key", null) ?: "jarvis"
     }
 
     // ---------- профиль ----------
@@ -189,7 +191,10 @@ class Prefs(ctx: Context) {
             // Голос из старой версии, которого больше нет, заменяется на Джарвиса
             return if (k.startsWith("sys:") || Neural.byKey(k) != null) k else "jarvis"
         }
-        set(v) = putS("voice_key", v)
+        set(v) {
+            putS("voice_key", v)
+            Persona.key = v
+        }
 
     var voiceSpeed: Float
         get() = flt("voice_speed", 1f)
@@ -204,10 +209,20 @@ class Prefs(ctx: Context) {
         get() = int("theme2", 0)
         set(v) = putI("theme2", v)
 
-    /** Фон: 0 чистый чёрный, 1 мягкое свечение. */
+    /** Фон: 0 чистый чёрный, 1 мягкое свечение, 2 живой мрамор, 3 живой туман, 4 своя картинка. */
     var bgStyle: Int
-        get() = int("bg_style", 0)
+        get() = int("bg_style", 2)
         set(v) = putI("bg_style", v)
+
+    /** Оживлять свою неподвижную картинку. */
+    var bgMove: Boolean
+        get() = bool("bg_move", true)
+        set(v) = putB("bg_move", v)
+
+    /** Затемнение своей картинки: 0 слабое, 1 среднее, 2 сильное. */
+    var bgDim: Int
+        get() = int("bg_dim", 1)
+        set(v) = putI("bg_dim", v)
 
     // ---------- островок ----------
     /** 0 постоянный, 1 по вызову, 2 без островка. */
@@ -341,6 +356,16 @@ class Prefs(ctx: Context) {
         get() = bool("ai_auto", true)
         set(v) = putB("ai_auto", v)
 
+
+    /** Помогают ли мои ключи с картинками (и тратятся ли на них). */
+    var imageKeys: Boolean
+        get() = bool("image_keys", true)
+        set(v) = putB("image_keys", v)
+
+    /** ИИ дописывает и переводит описание картинки; выключено — идёт ровно то, что написал человек. */
+    var imagePromptAi: Boolean
+        get() = bool("image_prompt_ai", true)
+        set(v) = putB("image_prompt_ai", v)
 
     /** ИИ понимает свободную речь (любой порядок слов, лишние слова). */
     var aiFirst: Boolean

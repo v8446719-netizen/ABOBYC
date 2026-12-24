@@ -3,9 +3,9 @@ package com.abobyc.assistant
 import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
@@ -134,18 +134,23 @@ fun Context.lp(w: Int, h: Int, weight: Float = 0f): LinearLayout.LayoutParams =
 
 fun Context.ico(name: String, sizeDp: Int, tint: Int = C.TEXT): IconView = IconView(this, name, tint)
 
-/** Лёгкое «вдавливание» при нажатии. */
+/** Желейное нажатие, волна от пальца, искры и трюк значка. */
 fun View.press() {
     setOnTouchListener { v, e ->
         val a = e.actionMasked
         if (a == MotionEvent.ACTION_DOWN) {
             v.animate().cancel()
             if (Fx.reduce) v.animate().alpha(0.7f).setDuration(60).start()
-            else v.animate().scaleX(0.94f).scaleY(0.94f).alpha(0.92f).setDuration(90).setInterpolator(DecelerateInterpolator()).start()
+            else v.animate().scaleX(0.95f).scaleY(0.89f).alpha(0.92f).setStartDelay(0).setDuration(90)
+                .setInterpolator(DecelerateInterpolator()).start()
         } else if (a == MotionEvent.ACTION_UP) {
             if (Fx.reduce) v.animate().alpha(1f).setDuration(100).start()
-            else v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(3f)).start()
-            if (e.x >= 0f && e.x <= v.width.toFloat() && e.y >= 0f && e.y <= v.height.toFloat()) Fx.tick(v)
+            else v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(420).setInterpolator(OvershootInterpolator(5f)).start()
+            if (e.x >= 0f && e.x <= v.width.toFloat() && e.y >= 0f && e.y <= v.height.toFloat()) {
+                Fx.tick(v)
+                Juice.burst(v, e.x, e.y, v.background is LiquidBg)
+                Juice.kick(v)
+            }
         } else if (a == MotionEvent.ACTION_CANCEL) {
             v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(140).start()
         }
@@ -208,6 +213,8 @@ class ToggleView(ctx: Context, checked: Boolean, private val onChange: (Boolean)
     fun toggle() {
         on = !on
         animateTo(if (on) 1f else 0f)
+        Fx.tick(this)
+        if (on) Juice.burst(this, width * 0.75f, height / 2f, true)
         onChange(on)
     }
 
@@ -220,7 +227,8 @@ class ToggleView(ctx: Context, checked: Boolean, private val onChange: (Boolean)
     private fun animateTo(target: Float) {
         anim?.cancel()
         val a = ValueAnimator.ofFloat(t, target)
-        a.duration = 160
+        a.duration = if (Fx.reduce) 120L else 380L
+        if (!Fx.reduce) a.interpolator = OvershootInterpolator(2.2f)
         a.addUpdateListener {
             t = it.animatedValue as Float
             invalidate()
@@ -236,13 +244,24 @@ class ToggleView(ctx: Context, checked: Boolean, private val onChange: (Boolean)
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
+        val k = t.coerceIn(0f, 1f)
         p.style = Paint.Style.FILL
-        p.color = C.lerp(Color.parseColor("#2C2C2E"), C.ACC1, t)
-        c.drawRoundRect(RectF(0f, 0f, w, h), h / 2f, h / 2f, p)
-        val r = h / 2f - context.dpf(5f)
-        val cx = h / 2f + (w - h) * t
-        p.color = C.lerp(Color.parseColor("#9A9AA0"), C.ON_ACC, t)
-        c.drawCircle(cx, h / 2f, r + context.dpf(1.5f) * t, p)
+        p.shader = null
+        p.color = Color.parseColor("#2C2C2E")
+        val all = RectF(0f, 0f, w, h)
+        c.drawRoundRect(all, h / 2f, h / 2f, p)
+        if (k > 0f) {
+            p.shader = LinearGradient(0f, 0f, w, 0f, neon(), null, Shader.TileMode.CLAMP)
+            p.alpha = (255 * k).toInt()
+            c.drawRoundRect(all, h / 2f, h / 2f, p)
+            p.shader = null
+        }
+        // кружок тянется, как капля, пока летит
+        val r = h / 2f - context.dpf(5f) + context.dpf(1.5f) * k
+        val stretch = sin(k * Math.PI.toFloat()) * context.dpf(7f)
+        val cx = (h / 2f + (w - h) * t).coerceIn(r + stretch / 2f, w - r - stretch / 2f)
+        p.color = C.lerp(Color.parseColor("#9A9AA0"), Color.WHITE, k)
+        c.drawRoundRect(RectF(cx - r - stretch / 2f, h / 2f - r, cx + r + stretch / 2f, h / 2f + r), r, r, p)
     }
 }
 
@@ -256,6 +275,11 @@ class CheckView(ctx: Context, checked: Boolean, private val onChange: (Boolean) 
         setOnClickListener {
             on = !on
             invalidate()
+            Fx.tick(this)
+            if (on) {
+                Fx.bounce(this)
+                Juice.burst(this, width / 2f, height / 2f, true)
+            }
             onChange(on)
         }
     }
@@ -269,13 +293,14 @@ class CheckView(ctx: Context, checked: Boolean, private val onChange: (Boolean) 
         val r = RectF(context.dpf(1.5f), context.dpf(1.5f), w - context.dpf(1.5f), w - context.dpf(1.5f))
         if (on) {
             p.style = Paint.Style.FILL
-            p.color = C.ACC1
+            p.shader = LinearGradient(0f, 0f, w, w, neon(), null, Shader.TileMode.CLAMP)
             c.drawRoundRect(r, context.dpf(8f), context.dpf(8f), p)
+            p.shader = null
             chk.style = Paint.Style.STROKE
             chk.strokeWidth = context.dpf(2.4f)
             chk.strokeCap = Paint.Cap.ROUND
             chk.strokeJoin = Paint.Join.ROUND
-            chk.color = C.ON_ACC
+            chk.color = Color.BLACK
             val pa = android.graphics.Path()
             pa.moveTo(w * 0.27f, w * 0.52f)
             pa.lineTo(w * 0.43f, w * 0.68f)
@@ -299,6 +324,7 @@ class RadioView(ctx: Context, var checked: Boolean) : View(ctx) {
     fun set(v: Boolean) {
         checked = v
         invalidate()
+        if (v) Fx.pop(this)
     }
 
     override fun onMeasure(w: Int, h: Int) {
@@ -309,12 +335,12 @@ class RadioView(ctx: Context, var checked: Boolean) : View(ctx) {
         val w = width / 2f
         p.style = Paint.Style.STROKE
         p.strokeWidth = context.dpf(2f)
-        p.color = if (checked) C.TEXT else Color.parseColor("#6A6A70")
+        p.color = if (checked) neon()[0] else Color.parseColor("#6A6A70")
         c.drawCircle(w, w, w - context.dpf(3f), p)
         if (checked) {
             p.style = Paint.Style.FILL
-            p.color = C.TEXT
-            c.drawCircle(w, w, w - context.dpf(9f), p)
+            p.color = neon()[2]
+            c.drawCircle(w, w, w - context.dpf(8f), p)
         }
     }
 }
@@ -323,7 +349,12 @@ class RadioView(ctx: Context, var checked: Boolean) : View(ctx) {
 
 fun Context.iconTile(name: String, sizeDp: Int = 46): View {
     val f = FrameLayout(this)
-    f.background = bg(C.TILE, dp(16))
+    val colors = neon()
+    val tint = colors[(name.hashCode() and 0x7fffffff) % (colors.size - 1)]
+    val tile = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Fx.mix(C.TILE, tint, 0.38f), C.TILE))
+    tile.cornerRadius = dp(16).toFloat()
+    tile.setStroke(dp(1), Fx.withAlpha(tint, 90))
+    f.background = tile
     val i = IconView(this, name, C.TEXT)
     f.addView(i, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
     f.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
@@ -459,19 +490,19 @@ fun Context.card(content: View, padDp: Int = 16): LinearLayout {
 }
 
 /** Светлая «таблетка»-кнопка. */
-fun Context.pillBtn(text: String, icon: String?, onClick: () -> Unit): View {
+fun Context.pillBtn(text: String, icon: String?, filled: Boolean = true, onClick: () -> Unit): View {
     val r = LinearLayout(this)
     r.orientation = LinearLayout.HORIZONTAL
     r.gravity = Gravity.CENTER
     r.setPadding(dp(22), dp(14), dp(24), dp(14))
-    r.background = Fx.accBg(dp(30))
+    r.background = LiquidBg(dp(30).toFloat(), !filled)
     if (icon != null) {
-        val i = IconView(this, icon, C.ON_ACC)
+        val i = IconView(this, icon, if (filled) C.ON_ACC else C.TEXT)
         val il = LinearLayout.LayoutParams(dp(22), dp(22))
         il.rightMargin = dp(10)
         r.addView(i, il)
     }
-    r.addView(tv(text, 17f, C.ON_ACC, true))
+    r.addView(tv(text, 17f, if (filled) C.ON_ACC else C.TEXT, true))
     r.setOnClickListener { onClick() }
     r.press()
     return r
@@ -479,7 +510,7 @@ fun Context.pillBtn(text: String, icon: String?, onClick: () -> Unit): View {
 
 fun Context.circleBtn(icon: String, sizeDp: Int, filled: Boolean, onClick: () -> Unit): View {
     val f = FrameLayout(this)
-    f.background = if (filled) Fx.accBg(dp(sizeDp / 2)) else bg(C.TILE, dp(sizeDp / 2), 1, C.LINE)
+    f.background = LiquidBg(dp(sizeDp / 2).toFloat(), !filled)
     val i = IconView(this, icon, if (filled) C.ON_ACC else C.TEXT)
     f.addView(i, FrameLayout.LayoutParams(dp(sizeDp / 2 + 2), dp(sizeDp / 2 + 2), Gravity.CENTER))
     f.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
@@ -502,10 +533,8 @@ fun Context.sliderRow(title: String, min: Int, max: Int, value: Int, fmt: (Int) 
     box.addView(head)
     val sb = SeekBar(this)
     sb.max = max - min
+    Juice.slider(sb)
     sb.progress = (value - min).coerceIn(0, max - min)
-    sb.progressTintList = ColorStateList.valueOf(C.ACC1)
-    sb.thumbTintList = ColorStateList.valueOf(C.ACC1)
-    sb.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#3A3A3E"))
     sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
         override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
             v.text = fmt(progress + min)
@@ -542,7 +571,7 @@ fun Context.chipsRow(title: String, options: List<String>, current: Int, onPick:
     fun paint(sel: Int) {
         for ((i, c) in chips.withIndex()) {
             val on = i == sel
-            c.background = bg(if (on) C.ACC1 else C.TILE, dp(20))
+            c.background = if (on) LiquidBg(dp(20).toFloat()) else bg(C.TILE, dp(20), 1, C.LINE)
             c.setTextColor(if (on) C.ON_ACC else C.TEXT)
         }
     }
@@ -550,8 +579,10 @@ fun Context.chipsRow(title: String, options: List<String>, current: Int, onPick:
     for ((i, c) in chips.withIndex()) {
         c.setOnClickListener {
             paint(i)
+            Fx.pop(c)
             onPick(i)
         }
+        c.press()
     }
     hs.addView(line, FrameLayout.LayoutParams(WRAP, WRAP))
     box.addView(hs, LinearLayout.LayoutParams(MATCH, WRAP))
@@ -612,21 +643,24 @@ fun Context.dialogButtons(box: LinearLayout, ok: String, cancel: String?, dismis
             dismiss()
             onNeutral()
         }
+        n.press()
         row.addView(n, LinearLayout.LayoutParams(0, WRAP, 1f))
     }
     if (cancel != null) {
         val c = tv(cancel, 15f, C.SUB, true)
         c.setPadding(dp(16), dp(10), dp(16), dp(10))
         c.setOnClickListener { dismiss() }
+        c.press()
         row.addView(c)
     }
     val b = tv(ok, 15f, C.ON_ACC, true)
     b.setPadding(dp(22), dp(11), dp(22), dp(11))
-    b.background = bg(C.ACC1, dp(22))
+    b.background = LiquidBg(dp(22).toFloat())
     b.setOnClickListener {
         dismiss()
         onOk()
     }
+    b.press()
     row.addView(b)
     box.addView(row)
 }
@@ -659,7 +693,7 @@ fun Context.choiceDialog(title: String, options: List<String>, current: Int, onP
             r.orientation = LinearLayout.HORIZONTAL
             r.gravity = Gravity.CENTER_VERTICAL
             r.setPadding(dp(14), dp(13), dp(14), dp(13))
-            r.background = bg(if (on) C.alpha(C.ACC1, 45) else C.alpha(C.TEXT, 14), dp(18), if (on) dp(1) else 0, C.ACC1)
+            r.background = if (on) LiquidBg(dp(18).toFloat(), true) else bg(C.alpha(C.TEXT, 14), dp(18))
             val red = o.startsWith("Удалить")
             val color = if (red) 0xFFFF6B6B.toInt() else C.TEXT
             // в списке действий (без выбранного пункта) у каждого свой значок

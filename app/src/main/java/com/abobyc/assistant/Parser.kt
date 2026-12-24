@@ -96,6 +96,7 @@ object Parser {
     fun parse(text: String): List<Act> {
         val clean = stripFillers(text.replace('ё', 'е').replace('Ё', 'Е').replace('\n', ',').trim())
         val stripped = presplit(stripWake(clean))
+        screenTime(stripped.lowercase())?.let { return listOf(it) }
         for (r in ytRes) {
             val m = r.find(stripped)
             if (m != null) {
@@ -135,6 +136,24 @@ object Parser {
         return list
     }
 
+    private val keepAwake = Regex(
+        "экран[а-я]*\\s+(?:(?:вообще|больше|никогда|сам)\\s+)*не\\s+(?:(?:должен|будет)\\s+)?(?:выключа|отключа|гас|погас|тух|потух|засыпа|блокиров)" +
+            "|не\\s+(?:выключай|отключай|гаси|туши|блокируй)\\s+экран" +
+            "|(?:отключи|убери|выключи)\\s+(?:авто[- ]?)?(?:выключение|отключение|блокировку|гашение|затухание)\\s+экрана"
+    )
+    private val sleepAfter = Regex(
+        "(?:экран[а-я]*\\s+(?:гас|погас|тух|выключа|отключа)[а-я]*|(?:выключение|отключение|гашение)\\s+экрана|(?:выключай|гаси)\\s+экран)" +
+            "\\D*?через\\s+(?:(\\d+|[а-я]+)\\s+)?(секунд|минут)"
+    )
+
+    private fun screenTime(l: String): Act? {
+        if (keepAwake.containsMatchIn(l)) return Act("SCREEN_AWAKE")
+        val m = sleepAfter.find(l) ?: return null
+        val word = m.groupValues[1]
+        val num = if (word.isEmpty()) 1 else word.toIntOrNull() ?: NUM[word] ?: return null
+        return Act("SCREEN_TIMEOUT", n = if (m.groupValues[2] == "минут") num * 60 else num)
+    }
+
     private val openThen = Regex(
         "((?:^|,\\s*)(?:открой|запусти|зайди в)\\s+(?:приложение\\s+)?[a-zа-я0-9.]+)\\s+(?=(?:открой|отправь|напиши|скинь|кинь|выбери|нажми|найди|позвони|прокрути)\\s)",
         I
@@ -158,7 +177,7 @@ object Parser {
 
     private fun stripWake(s: String): String {
         var t = s.replace(
-            Regex("^(?:эй\\s+|привет\\s+|слушай\\s+|ну\\s+)?(?:${Persona.NAMES})(?![а-яё])[,.!\\s]*", I), ""
+            Regex("^(?:эй\\s+|привет\\s+|слушай\\s+|ну\\s+)?(?:кортекс|абобыч|абобич|абобик|абобус|абобас|(?:джарвис|jarvis|мику|miku|астра|astra|юки|yuki)(?![а-яa-z]))[,.!\\s]*", I), ""
         )
         t = t.replace(Regex("\\s*пожалуйста\\s*", I), " ")
         return t.trim().ifEmpty { s.trim() }
@@ -520,14 +539,14 @@ object Parser {
         if (Regex("заряд|сколько процентов|уровень батареи|сколько батареи").containsMatchIn(l)) return Act("BATTERY")
         if (Regex("^(что ты умеешь|что умеешь|помощь|help|команды)$").containsMatchIn(l)) return Act("HELP")
         if (Regex("как (твои )?дела|как ты там|как жизнь|как настроение").containsMatchIn(l)) {
-            return Act("SAY", "Отлично, готов помогать! Что сделать?")
+            return Act("SAY", Persona.howAreYou())
         }
         if (Regex("ты тут|ты здесь|ты слышишь|ты работаешь|^алло").containsMatchIn(l)) return Act("SAY", "Да, я тут! Чем помочь?")
         if (Regex("кто ты|как тебя зовут|ты кто").containsMatchIn(l)) {
-            return Act("SAY", "Я " + Persona.name + " — голосовой помощник для вашего телефона. Скажите «что ты умеешь», и покажу примеры.")
+            return Act("SAY", Persona.whoAmI())
         }
-        if (Regex("^(спасибо|благодарю|спс)").containsMatchIn(l)) return Act("SAY", "Пожалуйста!")
-        if (Regex("^(пока|до свидания|до встречи)").containsMatchIn(l)) return Act("SAY", "Пока! Я рядом, если что.")
+        if (Regex("^(спасибо|благодарю|спс)").containsMatchIn(l)) return Act("SAY", Persona.thanks())
+        if (Regex("^(пока|до свидания|до встречи)").containsMatchIn(l)) return Act("SAY", Persona.bye())
         if (Regex("^(привет|здравствуй|здравствуйте|добрый день|добрый вечер|доброе утро|хай|хелло|здарова|здорово$|(?:${Persona.NAMES})[.!? ]*$)").containsMatchIn(l)) {
             return Act("SAY", Persona.greeting())
         }

@@ -161,7 +161,7 @@ object Ai {
     var lastUsed: String = ""
 
     private val allowed = setOf(
-        "TORCH", "ALARM", "TIMER", "REMIND", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET", "VOL_DELTA",
+        "SCREEN_AWAKE", "SCREEN_TIMEOUT", "TORCH", "ALARM", "TIMER", "REMIND", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET", "VOL_DELTA",
         "SETTING", "DND", "MEDIA", "NAV", "SCROLL", "CLICK", "TYPE", "CALL", "SMS", "SEARCH", "URL",
         "OPEN", "WEATHER", "MAPS", "MAPSEARCH", "PLAY", "NOTE", "COPY", "CALC", "TIME", "DATE", "BATTERY",
         "MSG", "AGENT", "PICK", "SEND", "REMEMBER", "READ_SCREEN", "IMAGE", "SOLVE"
@@ -182,7 +182,7 @@ object Ai {
         val mem = prefs.memory()
         val al = prefs.aliases()
         val sb = StringBuilder()
-        sb.append("Ты — " + Persona.name + ", умный и дружелюбный голосовой ассистент на телефоне Android." + Persona.style()).append(who)
+        sb.append("Ты — " + Persona.name + ", умный и дружелюбный голосовой ассистент на телефоне Android. Не повторяй одни и те же приветствия и обороты. " + (if (Persona.key == "jarvis") "Говори как J.A.R.V.I.S.: вежливо, спокойно, с лёгкой иронией, обращайся «сэр». " else "")).append(who)
         sb.append(" Сейчас: ").append(now).append(". Город пользователя по умолчанию: ")
         sb.append(if (prefs.city.isNotEmpty()) prefs.city else "не задан").append(".\n")
         if (prefs.memoryOn && mem.isNotEmpty()) {
@@ -210,6 +210,7 @@ object Ai {
         sb.append("{\"reply\":\"короткий ответ пользователю\",\"actions\":[{\"kind\":\"...\",\"arg\":\"\",\"arg2\":\"\",\"app\":\"\",\"n\":0,\"n2\":0}]}\n")
         sb.append("Если действия не нужны (просто вопрос или разговор) — actions: [].\n")
         sb.append("Допустимые kind и их поля:\n")
+        sb.append("SCREEN_AWAKE (экран не должен гаснуть); SCREEN_TIMEOUT n=через сколько секунд гаснуть; ")
         sb.append("TORCH n=1 вкл/0 выкл; ALARM n=часы n2=минуты; TIMER n=секунды; REMIND arg=текст n=через сколько секунд; ")
         sb.append("BRIGHT_SET n=0..100; VOL_SET n=0..100; SETTING arg=wifi|bt|data|air|saver|loc|nfc; DND n=1/0; ")
         sb.append("MEDIA arg=play|pause|next|prev; NAV arg=home|back|recents|notif|lock|shot; SCROLL arg=up|down; ")
@@ -374,7 +375,7 @@ object Ai {
             2 -> "Отвечай подробно."
             else -> "Отвечай понятно, 2–4 предложения."
         }
-        return "Ты — " + Persona.name + ", дружелюбный голосовой помощник на телефоне. Отвечай по-русски." + Persona.style() + who + " " + len +
+        return "Ты — " + Persona.name + ", дружелюбный голосовой помощник на телефоне. Отвечай по-русски." + who + " " + len +
             " Не придумывай действия и не пиши JSON — только текст ответа."
     }
 
@@ -400,8 +401,35 @@ object Ai {
         return out
     }
 
-    /** Подробная проверка локального сервера (Termux). */
+    /** Встроенная модель: только разговор. Команды телефону и управление экраном отдаём сильным сервисам. */
+    private fun builtIn(prefs: Prefs, system: String, history: List<Msg>, user: String, image: String?): Pair<String?, String?> {
+        val q = user.substringBefore("\n\n[").trim()
+        val command = Regex("^(?:открой|включи|выключи|поставь|установи|нажми|прокрути|найди|позвони|выбери|запусти|зайди|напиши|отправь|сделай)", RegexOption.IGNORE_CASE)
+        if (image != null || system.startsWith("Ты управляешь") || command.containsMatchIn(q)) {
+            return Pair(null, "Встроенный ИИ умеет только отвечать на вопросы. Для действий нужен интернет.")
+        }
+        val prev = history.lastOrNull { it.role == "u" && it.text != q }?.text?.take(200)
+        val prompt = localSystem(prefs) + (if (prev != null) "\nРаньше спрашивали: " + prev else "") + "\nВопрос: " + q.take(900) + "\nОтвет:"
+        return LocalLlm.generate(prompt)
+    }
+
+    /** Ответ только от сервисов без ключа: свои ключи не трогаются. */
+    fun keyless(prefs: Prefs, system: String, user: String): String? {
+        for (id in listOf("poll", "kilo", "ovh")) {
+            val r = callProvider(prefs, byId(id), false, true, system, emptyList(), user, null)
+            if (r.first != null) return r.first
+        }
+        return null
+    }
+
+    /** Подробная проверка локального ИИ. */
     fun testLocal(prefs: Prefs): String {
+        if (LocalLlm.ready()) {
+            val t = System.currentTimeMillis()
+            val x = LocalLlm.generate("Скажи: привет")
+            val s = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - t) / 1000.0)
+            return if (x.first != null) "✓ Встроенный ИИ отвечает за " + s + " с: «" + x.first!!.take(60) + "»" else "✗ " + x.second
+        }
         val base = localBase(prefs)
         val health = base.substringBefore("/v1").trimEnd('/') + "/health"
         try {
@@ -495,6 +523,7 @@ object Ai {
 
     /** Запущен ли локальный сервер (проверка кэшируется на 20 секунд). */
     fun localAlive(prefs: Prefs): Boolean {
+        if (LocalLlm.ready()) return true
         val now = System.currentTimeMillis()
         if (now - localAt < 20000L) return localOk
         val u = localBase(prefs).replace("/chat/completions", "/models")
@@ -581,6 +610,7 @@ object Ai {
         system: String, history: List<Msg>, user: String, image: String?
     ): Pair<String?, String?> {
         val t0 = System.currentTimeMillis()
+        if (p.id == "local" && LocalLlm.ready()) return builtIn(prefs, system, history, user, image)
         var url = when (p.id) {
             "local" -> localBase(prefs)
             "custom" -> prefs.aiUrl.trim()
@@ -737,7 +767,7 @@ object Ai {
         var lastErr: String? = null
         while (finished < started || started < list.size) {
             if (System.currentTimeMillis() > deadline || abort) break
-            val wait = if (started < list.size) 2500L else 2500L
+            val wait = if (started < list.size) 1200L else 500L
             val r = q.poll(wait, TimeUnit.MILLISECONDS)
             if (r == null) {
                 if (started < list.size) launch(started)

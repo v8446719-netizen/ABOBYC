@@ -478,7 +478,7 @@ class AbobycAccess : AccessibilityService() {
     // ---------- ожидание ----------
 
     /** Ждёт, пока экран перестанет меняться. Вызывать не из главного потока. */
-    fun settle(maxMs: Long, quietMs: Long = 380L) {
+    fun settle(maxMs: Long, quietMs: Long = 220L) {
         if (Looper.myLooper() == Looper.getMainLooper()) return
         val end = System.currentTimeMillis() + maxMs
         val start = System.currentTimeMillis()

@@ -12,8 +12,8 @@ android {
         applicationId = "com.abobyc.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 52
-        versionName = "5.2"
+        versionCode = 60
+        versionName = "5.10"
     }
 
     signingConfigs {
@@ -49,4 +49,6 @@ android {
 
 dependencies {
     implementation(files("libs/sherpa-onnx.aar"))
+    // встроенный ИИ на телефоне
+    implementation("com.google.mediapipe:tasks-genai:0.10.27")
 }

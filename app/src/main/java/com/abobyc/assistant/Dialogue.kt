@@ -176,7 +176,7 @@ object Dialogue {
         if (wakeOn) main.postDelayed({ resumeWake() }, 700L)
     }
 
-    private val stopWords = Regex("^(?:(?:${Persona.NAMES}) )?(?:стоп|хватит|отмена|отмени|замолчи|молчи|тихо|прекрати)[.! ]*$", RegexOption.IGNORE_CASE)
+    private val stopWords = Regex("^(?:(?:абобус|абобыч|джарвис|jarvis|мику|miku|астра|astra|юки|yuki)[, ]+)?(?:стоп|stop|хватит|отмена|отмени|замолчи|молчи|тихо|прекрати)[.! ]*$", RegexOption.IGNORE_CASE)
 
     private fun onHeard(t: String) {
         val text = t.trim()
@@ -403,12 +403,17 @@ object Dialogue {
     private fun onWakeHeard(t: String) {
         wakeRunning = false
         val prefs = Prefs(ctx())
-        val words = prefs.wakeWords.split(",", ";").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val own = prefs.wakeWords.split(",", ";").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val words = own + Persona.wakeWords()
         val low = t.lowercase().replace('ё', 'е')
         var idx = -1
         var len = 0
         for (w in words) {
-            val k = low.indexOf(w)
+            var k = low.indexOf(w)
+            // имя голоса засчитываем только целым словом: «астра», но не «астрахань»
+            if (w in Persona.wakeWords() && k >= 0) {
+                k = Regex("(?<![а-яa-z])" + Regex.escape(w) + "(?![а-яa-z])").find(low)?.range?.first ?: -1
+            }
             if (k >= 0 && (idx < 0 || k < idx)) {
                 idx = k
                 len = w.length
@@ -432,8 +437,9 @@ object Dialogue {
             setState(State.LISTEN)
             submit(rest, true)
         } else if (prefs.speak) {
-            setState(State.LISTEN)
-            Speaker.say(Persona.ready()) { main.post { listen() } }
+            // позвали только по имени: отвечаем и слушаем команду
+            setState(State.SPEAK)
+            Speaker.say(Persona.ack()) { listen() }
         } else {
             listen()
         }

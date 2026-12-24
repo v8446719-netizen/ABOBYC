@@ -23,10 +23,10 @@ object Neural {
     class Style(val key: String, val name: String, val desc: String, val model: String, val tempo: Float, val up: Float)
 
     val styles = listOf(
-        Style("jarvis", "Джарвис", "Мужской, спокойный, как у дворецкого", "dmitri", 0.97f, 0.91f),
-        Style("miku", "Мику", "Высокий, звонкий, в стиле аниме", "irina", 1.08f, 1.3f),
-        Style("astra", "Астра", "Женский, мягкий и ясный", "irina", 0.98f, 1.1f),
-        Style("yuki", "Юки", "Аниме-девушка, бодрый и ясный", "irina", 1.05f, 1.22f)
+        Style("jarvis", "Джарвис", "Мужской, спокойный, как у дворецкого", "dmitri", 0.97f, 0.95f),
+        Style("miku", "Мику", "Высокий, звонкий, в стиле аниме", "irina", 1.05f, 1.17f),
+        Style("astra", "Астра", "Женский, мягкий и ясный", "irina", 1.0f, 1.04f),
+        Style("yuki", "Юки", "Аниме-девушка, бодрый и ясный", "irina", 1.05f, 1.11f)
     )
 
     var app: Context? = null
@@ -56,6 +56,18 @@ object Neural {
         } else for (n in list) copy(c, "$path/$n", File(out, n))
     }
 
+    /** Загружает голос заранее в фоне, чтобы первая фраза не ждала. */
+    fun warm(c: Context, key: String) {
+        val s = byKey(key) ?: return
+        val a = c.applicationContext
+        Thread {
+            try {
+                if (has(a, s.model)) engine(a, s.model)
+            } catch (e: Throwable) {
+            }
+        }.start()
+    }
+
     @Synchronized
     fun engine(c: Context, m: String, english: Boolean = false): OfflineTts {
         // en.onnx — тот же голос с английским разбором текста (создаётся при сборке)
@@ -71,8 +83,9 @@ object Neural {
             File(espeak, "ready").writeText("1")
         }
         val dir = File(c.filesDir, "tts-$m")
-        val ready = File(dir, "ready")
+        val ready = File(dir, "ready-full")
         if (!ready.exists()) {
+            dir.deleteRecursively()
             copy(c, "voice-$m", dir)
             ready.writeText("1")
         }
@@ -81,7 +94,7 @@ object Neural {
         val vits = OfflineTtsVitsModelConfig(
             model = if (en) "$dir/en.onnx" else "$dir/ru_RU-$m-medium.onnx", tokens = "$dir/tokens.txt", dataDir = espeak.absolutePath
         )
-        val cfg = OfflineTtsConfig(model = OfflineTtsModelConfig(vits = vits, numThreads = 2))
+        val cfg = OfflineTtsConfig(model = OfflineTtsModelConfig(vits = vits, numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)))
         return OfflineTts(config = cfg).also { engines[id] = it }
     }
 }
@@ -137,6 +150,7 @@ object Speaker {
         val a = c.applicationContext
         ctx = a
         Neural.app = a
+        Neural.warm(a, Prefs(a).voiceKey)
         if (tts != null) return
         tts = TextToSpeech(a) { st ->
             if (st == TextToSpeech.SUCCESS) {
@@ -582,15 +596,6 @@ object Speaker {
                     val samples = a.samples
                     polish(samples)
                     val playRate = (a.sampleRate * up).toInt()
-                    if (st.key == "jarvis") film(samples, playRate)
-                    val loud = rms(samples)
-                    if (st.key == "miku") vocaloid(samples, playRate)
-                    // Астра: высота как в образце, без прыжков по нотам, чтобы речь осталась естественной
-                    if (st.key == "astra") {
-                        notes(samples, playRate, 280.0, false)
-                        matchTone(samples, playRate)
-                    }
-                    if (st.key == "miku" || st.key == "astra") restore(samples, loud)
                     if (tr == null) {
                         rate = (a.sampleRate * up).toInt()
                         val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)

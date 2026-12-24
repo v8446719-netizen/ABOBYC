@@ -22,6 +22,18 @@ import android.speech.SpeechRecognizer
  * Порог подстраивается под шум вокруг и под громкость вашего голоса.
  */
 class Voice(private val ctx: Context, private val cb: Callback) {
+    /** Чужой сервис распознавания (лучше Google). Наш собственный — заглушка для цифрового помощника. */
+    private fun otherRecognizer(): android.content.ComponentName? {
+        val found = app.packageManager
+            .queryIntentServices(Intent(android.speech.RecognitionService.SERVICE_INTERFACE), 0)
+            .map { it.serviceInfo }
+            .filter { it.packageName != app.packageName }
+        val best = found.firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }
+            ?: found.firstOrNull { it.packageName.startsWith("com.google.") }
+            ?: found.firstOrNull()
+        return best?.let { android.content.ComponentName(it.packageName, it.name) }
+    }
+
 
     interface Callback {
         fun onState(listening: Boolean)
@@ -149,12 +161,8 @@ class Voice(private val ctx: Context, private val cb: Callback) {
             if (Build.VERSION.SDK_INT >= 31 && prefs.onDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
             } else {
-                val other = app.packageManager
-                    .queryIntentServices(android.content.Intent("android.speech.RecognitionService"), 0)
-                    .map { it.serviceInfo }.filter { it.packageName != app.packageName }
-                    .sortedByDescending { it.packageName == "com.google.android.googlequicksearchbox" }
-                    .firstOrNull()
-                if (other != null) SpeechRecognizer.createSpeechRecognizer(app, android.content.ComponentName(other.packageName, other.name))
+                val other = otherRecognizer()
+                if (other != null) SpeechRecognizer.createSpeechRecognizer(app, other)
                 else SpeechRecognizer.createSpeechRecognizer(app)
             }
         } catch (e: Exception) {

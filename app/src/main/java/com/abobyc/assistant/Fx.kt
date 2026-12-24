@@ -51,12 +51,8 @@ object Fx {
         return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, C.BG, C.BG))
     }
 
-    /** Градиентная заливка кнопок акцентного цвета. */
-    fun accBg(radiusPx: Int): Drawable {
-        val g = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(lighten(C.ACC1, 0.22f), C.ACC1))
-        g.cornerRadius = radiusPx.toFloat()
-        return g
-    }
+    /** Живая заливка кнопок акцентного цвета. */
+    fun accBg(radiusPx: Int): Drawable = LiquidBg(radiusPx.toFloat())
 
     /** Круглое свечение за логотипом. */
     fun halo(radiusPx: Int): Drawable {

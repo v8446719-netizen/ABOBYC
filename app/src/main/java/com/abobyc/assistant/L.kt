@@ -7,6 +7,7 @@ object L {
     fun tr(s: String): String {
         if (!en) return s
         dict[s]?.let { return it }
+        if (s.startsWith("Обращение «")) return "Wake name " + s.removePrefix("Обращение ")
         val cut = s.indexOf(" · ")
         if (cut > 0) {
             val head = s.substring(0, cut)

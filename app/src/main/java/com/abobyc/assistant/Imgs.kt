@@ -153,13 +153,20 @@ object Imgs {
 
     // ---------- разбор фраз ----------
 
+    private const val ASK = "(?:(?:пожалуйста|плиз|можешь|а|ну|давай)[, ]+)*"
     private val drawStrong = Regex(
-        "^(?:(?:${Persona.NAMES})[, ]+)?(?:нарисуй|нарисуйте|нарисовать|изобрази)\\s+(?:мне\\s+|нам\\s+)?(.+)$",
+        "^(?:(?:${Persona.NAMES})[, ]+)?" + ASK + "(?:нарисуй|нарисуйте|нарисовать|изобрази)\\s+(?:мне\\s+|нам\\s+)?(.+)$",
         RegexOption.IGNORE_CASE
     )
     private val drawNoun = Regex(
-        "^(?:(?:${Persona.NAMES})[, ]+)?(?:сгенерируй|сгенерировать|создай|сделай|придумай)\\s+(?:мне\\s+|нам\\s+)?" +
-            "(?:картинку|изображение|рисунок|арт|иллюстрацию|аватарку|обои|постер|логотип)\\s*(.*)$",
+        "^(?:(?:${Persona.NAMES})[, ]+)?" + ASK + "(?:сгенерируй|сгенерировать|сгенери|создай|создать|сделай|сделать|придумай)\\s+(?:мне\\s+|нам\\s+)?" +
+            "(?:картинку|картину|картиночку|изображение|рисунок|фото|фотку|фотографию|пикчу|арт|иллюстрацию|аватарку|аватар|обои|постер|логотип)(?![а-я])\\s*(.*)$",
+        RegexOption.IGNORE_CASE
+    )
+    // «сгенерируй кота» без слова «картинка»: это тоже рисование, если просят не текст
+    private val drawBare = Regex(
+        "^(?:(?:${Persona.NAMES})[, ]+)?" + ASK + "(?:сгенерируй|сгенерировать|сгенери)\\s+(?:мне\\s+|нам\\s+)?" +
+            "(?!(?:пароль|текст|иде|код|стих|рассказ|сказк|ответ|список|назван|имя|ник|пост|письм|сообщен|план|числ|шутк|анекдот|поздравлен|описан|рецепт|тост|слоган))(.+)$",
         RegexOption.IGNORE_CASE
     )
     private val lead = Regex("^(?:на тему|[:,–-])\\s*", RegexOption.IGNORE_CASE)
@@ -167,7 +174,9 @@ object Imgs {
     /** null — это не просьба нарисовать; пустая строка — нарисовать просят, но не сказали что. */
     fun matchDraw(raw: String): String? {
         val t = raw.trim().trimEnd('.', '!')
-        val m = drawStrong.find(t) ?: drawNoun.find(t) ?: return null
+        // «сделай фото» — это про камеру, а не про рисование
+        if (Regex("(?:сделай|сделать) +(?:мне +|нам +)?фот").containsMatchIn(t.lowercase())) return null
+        val m = drawStrong.find(t) ?: drawNoun.find(t) ?: drawBare.find(t) ?: return null
         var rest = m.groupValues[1].trim()
         while (true) {
             val n = rest.replace(lead, "").trim()
@@ -188,7 +197,7 @@ object Imgs {
     // ---------- перевод запроса на английский ----------
 
     private fun toEnglish(prefs: Prefs, ru: String, edit: Boolean): String {
-        if (!Regex("[а-яА-ЯёЁ]").containsMatchIn(ru)) return ru
+        if (!prefs.imagePromptAi || !Regex("[а-яА-ЯёЁ]").containsMatchIn(ru)) return ru
         val sys = if (edit) {
             "You turn a photo edit request into a short English prompt describing the desired final picture " +
                 "(keep the same scene, add the requested change, add style keywords). Reply with ONE line only, no quotes."
@@ -199,14 +208,190 @@ object Imgs {
         val box = arrayOfNulls<String>(1)
         val t = Thread {
             try {
-                box[0] = Ai.complete(prefs, sys, emptyList(), ru).first
+                box[0] = if (prefs.imageKeys) Ai.complete(prefs, sys, emptyList(), ru).first else Ai.keyless(prefs, sys, ru)
             } catch (e: Exception) {
             }
         }
         t.start()
-        t.join(14000)
+        t.join(4000)
         val s = box[0]?.trim()?.trim('"', '`')?.lines()?.firstOrNull { it.isNotBlank() }?.trim()
         return if (!s.isNullOrBlank() && s.length < 900) s else ru
+    }
+
+    // ---------- FLUX.2 klein на Hugging Face: без ключа, дневная норма на IP ----------
+
+    private const val KLEIN = "https://black-forest-labs-flux-2-klein-4b.hf.space/gradio_api"
+
+    /** Свой ключ Hugging Face (если человек ввёл) даёт норму побольше. */
+    private fun hfOpen(prefs: Prefs, url: String): java.net.HttpURLConnection {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 120000
+        val key = if (prefs.imageKeys) prefs.keyFor("hf").trim() else ""
+        if (key.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $key")
+        return c
+    }
+
+    private fun hfText(c: java.net.HttpURLConnection): String {
+        val code = c.responseCode
+        if (code !in 200..299) throw java.io.IOException("код $code")
+        return c.inputStream.bufferedReader().use { it.readText() }
+    }
+
+    private fun hfUpload(prefs: Prefs, b: Bitmap): String {
+        val bound = "abobyc" + System.currentTimeMillis()
+        val c = hfOpen(prefs, "$KLEIN/upload")
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$bound")
+        c.outputStream.use { o ->
+            o.write("--$bound\r\nContent-Disposition: form-data; name=\"files\"; filename=\"photo.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".toByteArray())
+            b.compress(Bitmap.CompressFormat.JPEG, 92, o)
+            o.write("\r\n--$bound--\r\n".toByteArray())
+        }
+        return org.json.JSONArray(hfText(c)).getString(0)
+    }
+
+    /** source != null — изменить это фото. Возвращает (путь, ошибка). */
+    private fun klein(
+        ctx: Context, prefs: Prefs, prompt: String, source: Bitmap?, w: Int, h: Int, cancelled: () -> Boolean
+    ): Pair<String?, String?> {
+        return try {
+            val images = org.json.JSONArray()
+            if (source != null) {
+                val file = JSONObject().put("path", hfUpload(prefs, source))
+                    .put("meta", JSONObject().put("_type", "gradio.FileData"))
+                images.put(JSONObject().put("image", file).put("caption", JSONObject.NULL))
+            }
+            val data = org.json.JSONArray().put(prompt.take(1800)).put(images).put("Distilled (4 steps)")
+                .put(0).put(true).put(w).put(h).put(4).put(1.0).put(false)
+            val c = hfOpen(prefs, "$KLEIN/call/infer")
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(JSONObject().put("data", data).toString().toByteArray(Charsets.UTF_8)) }
+            val id = JSONObject(hfText(c)).getString("event_id")
+
+            val stream = hfOpen(prefs, "$KLEIN/call/infer/$id")
+            var event = ""
+            var result = ""
+            stream.inputStream.bufferedReader().use { r ->
+                while (result.isEmpty()) {
+                    if (cancelled()) return Pair(null, "Остановлено")
+                    val line = r.readLine() ?: break
+                    if (line.startsWith("event:")) event = line.substringAfter(':').trim()
+                    else if (line.startsWith("data:") && event == "complete") result = line.substringAfter(':').trim()
+                    else if (line.startsWith("data:") && event == "error") {
+                        return Pair(null, "FLUX: сервер отказал (возможно, дневная норма кончилась)")
+                    }
+                }
+            }
+            if (result.isEmpty()) return Pair(null, "FLUX: нет ответа")
+            val image = org.json.JSONArray(result).getJSONObject(0)
+            val link = image.optString("url").ifEmpty { "$KLEIN/file=" + image.getString("path") }
+            val g = hfOpen(prefs, link)
+            if (g.responseCode != 200) return Pair(null, "FLUX: картинка не скачалась")
+            val bytes = g.inputStream.use { it.readBytes() }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return Pair(null, "FLUX: битая картинка")
+            Pair(saveBitmap(ctx, bmp), null)
+        } catch (e: Exception) {
+            Pair(null, "FLUX: " + NetErr.explain(e))
+        }
+    }
+
+    // ---------- рисование своими ключами ----------
+
+    private fun postJson(url: String, header: String, value: String, body: JSONObject): JSONObject {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.requestMethod = "POST"
+        c.connectTimeout = 10000
+        c.readTimeout = 90000
+        c.doOutput = true
+        c.setRequestProperty(header, value)
+        c.setRequestProperty("Content-Type", "application/json")
+        c.setRequestProperty("Accept", "application/json")
+        c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = c.responseCode
+        if (code !in 200..299) throw java.io.IOException("код $code")
+        return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+    }
+
+    private fun keep(ctx: Context, bytes: ByteArray): String? =
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { saveBitmap(ctx, it) }
+
+    private fun keep64(ctx: Context, data: String): String? = keep(ctx, Base64.decode(data, Base64.DEFAULT))
+
+    /** Один сервис по ключу человека. null — этот сервис так не умеет. */
+    private fun drawWith(ctx: Context, id: String, key: String, prompt: String, photo: String?): String? {
+        val bearer = "Bearer $key"
+        return when (id) {
+            "gemini" -> {
+                val parts = org.json.JSONArray().put(JSONObject().put("text", prompt))
+                if (photo != null) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", photo)))
+                val o = postJson(
+                    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite-image:generateContent",
+                    "x-goog-api-key", key,
+                    JSONObject().put("contents", org.json.JSONArray().put(JSONObject().put("parts", parts)))
+                )
+                val out = o.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                var data = ""
+                for (i in 0 until out.length()) {
+                    val d = out.getJSONObject(i).optJSONObject("inlineData")?.optString("data", "") ?: ""
+                    if (d.isNotEmpty()) data = d
+                }
+                keep64(ctx, data)
+            }
+            "siliconflow" -> {
+                val body = JSONObject().put("prompt", prompt)
+                if (photo == null) body.put("model", "black-forest-labs/FLUX.1-schnell").put("image_size", "1024x1024")
+                else body.put("model", "Qwen/Qwen-Image-Edit").put("image", "data:image/jpeg;base64,$photo")
+                val link = postJson("https://api.siliconflow.com/v1/images/generations", "Authorization", bearer, body)
+                    .getJSONArray("images").getJSONObject(0).getString("url")
+                keep(ctx, Net.getBytes(link, 60000).second)
+            }
+            "openrouter" -> {
+                val body = JSONObject().put("model", "google/gemini-2.5-flash-image").put("prompt", prompt)
+                if (photo != null) body.put(
+                    "input_references", org.json.JSONArray().put(
+                        JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$photo"))
+                    )
+                )
+                val o = postJson("https://openrouter.ai/api/v1/images", "Authorization", bearer, body)
+                keep64(ctx, o.getJSONArray("data").getJSONObject(0).getString("b64_json"))
+            }
+            "nvidia" -> if (photo != null) null else {
+                val body = JSONObject().put("prompt", prompt.take(1900)).put("width", 1024).put("height", 1024).put("steps", 20)
+                val o = postJson("https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux-3-image-klein", "Authorization", bearer, body)
+                keep64(ctx, o.getJSONArray("artifacts").getJSONObject(0).getString("base64"))
+            }
+            "zai" -> if (photo != null) null else {
+                val body = JSONObject().put("model", "glm-image").put("prompt", prompt).put("quality", "standard")
+                val link = postJson("https://api.z.ai/api/paas/v4/images/generations", "Authorization", bearer, body)
+                    .getJSONArray("data").getJSONObject(0).getString("url")
+                keep(ctx, Net.getBytes(link, 60000).second)
+            }
+            else -> null
+        }
+    }
+
+    private val drawKeys = listOf("gemini" to "Gemini", "siliconflow" to "SiliconFlow", "openrouter" to "OpenRouter", "nvidia" to "NVIDIA", "zai" to "Z.ai")
+
+    /** Пробует по очереди все ключи, которые умеют рисовать. null — ни один не нарисовал. */
+    private fun ownKeys(ctx: Context, prefs: Prefs, prompt: String, photo: Bitmap?, say: (String) -> Unit, cancelled: () -> Boolean): String? {
+        val data = photo?.let { b64(scaleTo(it, 1024), 90) }
+        if (!prefs.imageKeys) return null
+        for ((id, name) in drawKeys) {
+            if (cancelled()) return null
+            val key = prefs.keyFor(id).trim()
+            if (key.isEmpty()) continue
+            try {
+                val path = drawWith(ctx, id, key, prompt, data)
+                if (path != null) return path
+            } catch (e: Exception) {
+                say("$name не нарисовал (" + NetErr.explain(e) + "), пробую дальше…")
+            }
+        }
+        return null
     }
 
     // ---------- рисование ----------
@@ -225,25 +410,16 @@ object Imgs {
         val clean = prompt.replace('/', ' ').replace('\n', ' ').take(900)
         val url = "https://image.pollinations.ai/prompt/" + Net.enc(clean) +
             "?width=768&height=768&model=" + model + "&nologo=true&seed=" + seed
-        var attempt = 0
-        while (attempt < 2) {
-            attempt++
-            val r = try {
-                Net.getBytes(url, 60000)
-            } catch (e: Exception) {
-                return Pair(null, "Pollinations: нет связи")
-            }
-            if (r.first == 200 && looksImage(r.second)) {
-                val bmp = BitmapFactory.decodeByteArray(r.second, 0, r.second.size) ?: return Pair(null, "Pollinations: битая картинка")
-                return Pair(saveBitmap(ctx, bmp), null)
-            }
-            if ((r.first == 429 || r.first == 402) && attempt < 2) {
-                Thread.sleep(16000)
-                continue
-            }
-            return Pair(null, "Pollinations: код " + r.first)
+        val r = try {
+            Net.getBytes(url, 25000)
+        } catch (e: Exception) {
+            return Pair(null, "Pollinations: нет связи")
         }
-        return Pair(null, "Pollinations: не ответил")
+        if (r.first == 200 && looksImage(r.second)) {
+            val bmp = BitmapFactory.decodeByteArray(r.second, 0, r.second.size) ?: return Pair(null, "Pollinations: битая картинка")
+            return Pair(saveBitmap(ctx, bmp), null)
+        }
+        return Pair(null, "Pollinations: код " + r.first)
     }
 
     private fun hordeHeaders(): Map<String, String> =
@@ -359,6 +535,11 @@ object Imgs {
         say("Рисую… обычно до минуты")
         val seed = (Math.random() * 1000000).toInt()
         var err = ""
+        ownKeys(ctx, prefs, en, null, say, cancelled)?.let { return Pair(it, null) }
+        if (prefs.imageKeys && prefs.keyFor("hf").isNotBlank()) {
+            val own = klein(ctx, prefs, en, null, 1024, 1024, cancelled)
+            if (own.first != null) return own
+        }
         for (model in listOf("flux", "turbo")) {
             if (cancelled()) return Pair(null, "Остановлено")
             val r = pollImage(ctx, en, model, seed)
@@ -367,6 +548,9 @@ object Imgs {
             if (err.contains("нет связи")) break
         }
         say("Первый сервис занят, пробую запасной…")
+        val k = klein(ctx, prefs, en, null, 1024, 1024, cancelled)
+        if (k.first != null) return k
+        err += "; " + (k.second ?: "")
         val h = horde(ctx, en, null, 512, 512, say, cancelled)
         if (h.first != null) return h
         return Pair(null, "Не получилось нарисовать. " + err + "; " + (h.second ?: ""))
@@ -385,6 +569,13 @@ object Imgs {
         say("Готовлю описание…")
         val en = toEnglish(prefs, instruction, true)
         if (cancelled()) return Pair(null, "Остановлено")
+        say("Меняю фото…")
+        ownKeys(ctx, prefs, en + ". Keep everything else in the photo unchanged.", src, say, cancelled)?.let { return Pair(it, null) }
+        val big = fit64(src.width, src.height, 768)
+        val k = klein(ctx, prefs, en + ". Keep everything else in the photo unchanged.", scaleTo(src, 768), big.first, big.second, cancelled)
+        if (k.first != null) return k
+        if (cancelled()) return Pair(null, "Остановлено")
+        say((k.second ?: "") + ". Пробую запасной сервис…")
         val sz = fit64(src.width, src.height, 512)
         val small = Bitmap.createScaledBitmap(src, sz.first, sz.second, true)
         say("Меняю фото… это может занять несколько минут")

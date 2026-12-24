@@ -78,8 +78,16 @@ class MainActivity : Activity() {
             prefs.lastUpdateCheck = now
             ui.postDelayed({ pages.checkUpdate(false) }, 2500L)
         }
+        // приветствие голосом при запуске (не при пересоздании экрана и не при вызове помощника)
+        val assist = intent?.getBooleanExtra("listen", false) == true || isAssist(intent)
+        if (savedInstanceState == null && !assist && prefs.onboarded && prefs.speak) {
+            ui.postDelayed({ Speaker.say(Persona.greet(prefs.name)) }, 700L)
+        }
         handleIntent(intent)
     }
+
+    private fun isAssist(i: Intent?): Boolean =
+        i?.action == Intent.ACTION_ASSIST || i?.action == Intent.ACTION_VOICE_COMMAND
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
@@ -87,9 +95,10 @@ class MainActivity : Activity() {
     }
 
     private fun handleIntent(i: Intent) {
-        if (i.getBooleanExtra("listen", false) || i.action == Intent.ACTION_ASSIST || i.action == Intent.ACTION_VOICE_COMMAND) {
+        if (i.getBooleanExtra("listen", false) || isAssist(i)) {
             i.action = null
             i.removeExtra("listen")
+            i.action = null
             ui.postDelayed({
                 openChat()
                 Dialogue.listen()
@@ -130,10 +139,23 @@ class MainActivity : Activity() {
 
     // ---------- каркас ----------
 
+    private val liveBg: Boolean get() = prefs.bgStyle >= 2
+
+    /** С живым фоном страницы прозрачные, поэтому нижние слои прячем, чтобы не просвечивали. */
+    private fun settle() {
+        if (!liveBg) return
+        content.visibility = if (stack.isEmpty()) View.VISIBLE else View.INVISIBLE
+        for ((i, e) in stack.withIndex()) e.view.visibility = if (i == stack.size - 1) View.VISIBLE else View.INVISIBLE
+    }
+
     private fun buildRoot() {
         root = FrameLayout(this)
         root.setBackgroundColor(C.BG)
         if (prefs.bgStyle == 1) root.addView(AuroraView(this), FrameLayout.LayoutParams(MATCH, MATCH))
+        if (liveBg) {
+            val back: View = if (prefs.bgStyle == 4 && UserBg.isVideo(this)) VideoBg(this) else LiveBg(this, prefs.bgStyle)
+            root.addView(back, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
         content = FrameLayout(this)
         root.addView(content, FrameLayout.LayoutParams(MATCH, MATCH))
         nav = NavBar(this, { i -> showTab(i) }, { openChat() }, { openChat(); Dialogue.listen() })
@@ -190,7 +212,7 @@ class MainActivity : Activity() {
     fun push(title: String, trailing: View? = null, builder: () -> View) {
         val page = LinearLayout(this)
         page.orientation = LinearLayout.VERTICAL
-        page.setBackgroundColor(C.BG)
+        if (!liveBg) page.setBackgroundColor(C.BG)
         page.isClickable = true
         val head = LinearLayout(this)
         head.orientation = LinearLayout.HORIZONTAL
@@ -231,6 +253,7 @@ class MainActivity : Activity() {
                 .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
         }
         nav.visibility = View.GONE
+        settle()
     }
 
     private fun fill(e: Entry) {
@@ -256,9 +279,17 @@ class MainActivity : Activity() {
         val e = stack.removeAt(stack.size - 1)
         e.onClose?.invoke()
         val v = e.view
-        v.animate().alpha(0f).translationX(dp(40).toFloat()).setDuration(160).withEndAction {
+        if (liveBg) {
             host.removeView(v)
-        }.start()
+            settle()
+            val below = stack.lastOrNull()?.view ?: content
+            below.alpha = 0f
+            below.animate().alpha(1f).setDuration(if (Fx.reduce) 100L else 180L).start()
+        } else {
+            v.animate().alpha(0f).translationX(dp(40).toFloat()).setDuration(160).withEndAction {
+                host.removeView(v)
+            }.start()
+        }
         if (stack.isEmpty()) {
             nav.visibility = View.VISIBLE
             showTab(tab)
@@ -272,6 +303,7 @@ class MainActivity : Activity() {
             host.removeView(e.view)
         }
         nav.visibility = View.VISIBLE
+        settle()
     }
 
     // ---------- вкладки ----------
@@ -522,7 +554,7 @@ class MainActivity : Activity() {
         r.orientation = LinearLayout.HORIZONTAL
         r.gravity = Gravity.CENTER
         r.setPadding(dp(10), dp(14), dp(10), dp(14))
-        r.background = bg(C.TILE, dp(24), 1, C.LINE)
+        r.background = LiquidBg(dp(24).toFloat(), true)
         val il = LinearLayout.LayoutParams(dp(20), dp(20))
         il.rightMargin = dp(8)
         r.addView(IconView(this, icon, C.TEXT), il)
@@ -614,7 +646,6 @@ class MainActivity : Activity() {
         val ic = IconView(this, name, if (active) C.ACC1 else C.SUB)
         f.addView(ic, FrameLayout.LayoutParams(dp(17), dp(17)))
         f.setOnClickListener {
-            Fx.bounce(ic)
             onClick()
         }
         f.press()
@@ -713,7 +744,7 @@ class MainActivity : Activity() {
         btns.addView(pillBtn("Отправить", "send") { Confirm.resolve(true) })
         val nl = LinearLayout.LayoutParams(WRAP, WRAP)
         nl.leftMargin = dp(10)
-        btns.addView(pillBtn("Не отправлять", "close") { Confirm.resolve(false) }, nl)
+        btns.addView(pillBtn("Не отправлять", "close", false) { Confirm.resolve(false) }, nl)
         box.addView(btns)
         val h = tv("Можно ответить голосом: «да» или «нет»", 11.5f, C.SUB)
         h.setPadding(0, dp(8), 0, 0)
@@ -727,7 +758,7 @@ class MainActivity : Activity() {
     fun openChat() {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.background = Fx.glowBg()
+        if (!liveBg) col.background = Fx.glowBg()
 
         val head = LinearLayout(this)
         head.orientation = LinearLayout.HORIZONTAL
@@ -1072,15 +1103,7 @@ class MainActivity : Activity() {
         Fx.breathe(lg)
         lw.addView(lg, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
         box.addView(lw, LinearLayout.LayoutParams(dp(160), dp(160)))
-        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val hello = when (h) {
-            in 5..11 -> "Доброе утро"
-            in 12..17 -> "Добрый день"
-            in 18..22 -> "Добрый вечер"
-            else -> "Доброй ночи"
-        }
-        val n = prefs.name
-        val t = tv(Persona.greeting(), 22f, C.TEXT, true)
+        val t = tv(Persona.greet(prefs.name), 22f, C.TEXT, true)
         t.setPadding(0, dp(14), 0, dp(4))
         t.gravity = Gravity.CENTER
         box.addView(t)
@@ -1099,7 +1122,7 @@ class MainActivity : Activity() {
             val c = tv(s, 13.5f, C.TEXT)
             c.gravity = Gravity.CENTER
             c.setPadding(dp(16), dp(9), dp(16), dp(9))
-            c.background = bg(C.CARD, dp(20), 1, C.LINE)
+            c.background = LiquidBg(dp(20).toFloat(), true)
             c.setOnClickListener { onChip(s) }
             c.press()
             c.popIn(140L)
