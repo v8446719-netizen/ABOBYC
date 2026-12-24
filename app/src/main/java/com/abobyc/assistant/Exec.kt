@@ -319,7 +319,10 @@ object Exec {
 
             "TYPE" -> {
                 val acc = AbobycAccess.inst ?: return needAccess(ctx)
-                return if (acc.typeText(a.arg)) Res(true, "Ввёл текст") else Res(false, "Нет активного поля ввода. Сначала нажмите на поле")
+                if (acc.typeText(a.arg)) return Res(true, "Ввёл текст")
+                val digits = a.arg.filter { it != ' ' && it != '-' }
+                return if (acc.tapDigits(digits)) Res(true, "Набрал цифры на клавиатуре")
+                else Res(false, "Нет поля ввода и цифровой клавиатуры на экране")
             }
 
             "CALL" -> {

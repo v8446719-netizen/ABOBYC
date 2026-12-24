@@ -64,6 +64,7 @@ class MainActivity : Activity() {
         prefs = Prefs(this)
         Fx.load(prefs)
         C.applyTheme(prefs.theme)
+        C.cardClear = prefs.cardClear
         window.statusBarColor = C.BG
         window.navigationBarColor = C.BG
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -84,6 +85,39 @@ class MainActivity : Activity() {
             ui.postDelayed({ Speaker.say(Persona.greet(prefs.name)) }, 700L)
         }
         handleIntent(intent)
+        if (savedInstanceState == null) handleShare(intent)
+    }
+
+    private var sharedItem: Attach.Item? = null
+
+    /** «Поделиться → ABOBYC»: всё приходит вложением, то есть данными, а не командой. */
+    private fun handleShare(i: Intent?) {
+        if (i == null || i.action != Intent.ACTION_SEND) return
+        if (i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        @Suppress("DEPRECATION")
+        val uri = i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        val text = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        i.action = null
+        if (uri != null && uri.scheme == "content") {
+            toast("Читаю вложение…")
+            Thread {
+                val r = Attach.read(this, uri)
+                runOnUiThread {
+                    val item = r.first
+                    if (item != null) openShared(item) else toast(r.second ?: "Не получилось прочитать")
+                }
+            }.start()
+        } else if (!text.isNullOrBlank()) {
+            openShared(Attach.Item("file", "Поделились", null, null, text.take(20000)))
+        }
+    }
+
+    private fun openShared(item: Attach.Item) {
+        if (isFinishing || isDestroyed) return
+        popAll()
+        Dialogue.newChat(false)
+        sharedItem = item
+        openChat()
     }
 
     private fun isAssist(i: Intent?): Boolean =
@@ -91,10 +125,20 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        if (intent != null) handleIntent(intent)
+        if (intent != null) {
+            handleIntent(intent)
+            handleShare(intent)
+        }
     }
 
     private fun handleIntent(i: Intent) {
+        if (i.getBooleanExtra("chat", false)) {
+            i.removeExtra("chat")
+            ui.postDelayed({
+                popAll()
+                openChat()
+            }, 200L)
+        }
         if (i.getBooleanExtra("listen", false) || isAssist(i)) {
             i.action = null
             i.removeExtra("listen")
@@ -167,6 +211,9 @@ class MainActivity : Activity() {
 
     fun recreateTheme() {
         C.applyTheme(prefs.theme)
+        C.cardClear = prefs.cardClear
+        // островок живёт отдельно от экрана: перерисовываем его сразу
+        IslandService.inst?.reloadLayout()
         recreate()
     }
 
@@ -499,10 +546,25 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Системное окно «сохранить как». */
+    fun createFile(name: String, mime: String, cb: (Uri?) -> Unit) {
+        pendingPick = cb
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        i.type = mime
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.putExtra(Intent.EXTRA_TITLE, name)
+        try {
+            startActivityForResult(i, 78)
+        } catch (e: Exception) {
+            pendingPick = null
+            toast("Не нашёл приложение для сохранения файла")
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 77) {
+        if (requestCode == 77 || requestCode == 78) {
             val cb = pendingPick
             pendingPick = null
             cb?.invoke(if (resultCode == RESULT_OK) data?.data else null)
@@ -734,17 +796,17 @@ class MainActivity : Activity() {
         box.orientation = LinearLayout.VERTICAL
         box.setPadding(dp(16), dp(14), dp(16), dp(14))
         box.background = bg(C.CARD, dp(22), 2, C.ACC1)
-        box.addView(tv("Отправить сообщение?", 15f, C.TEXT, true))
+        box.addView(tv(if (r.action) "Выполнить действие?" else "Отправить сообщение?", 15f, C.TEXT, true))
         if (r.where.isNotEmpty()) box.addView(tv("Куда: " + r.where, 12.5f, C.SUB))
         val q = tv("«" + r.text + "»", 14.5f, C.TEXT)
         q.setPadding(0, dp(8), 0, dp(10))
         box.addView(q)
         val btns = LinearLayout(this)
         btns.orientation = LinearLayout.HORIZONTAL
-        btns.addView(pillBtn("Отправить", "send") { Confirm.resolve(true) })
+        btns.addView(pillBtn(if (r.action) "Выполнить" else "Отправить", "check") { Confirm.resolve(true) })
         val nl = LinearLayout.LayoutParams(WRAP, WRAP)
         nl.leftMargin = dp(10)
-        btns.addView(pillBtn("Не отправлять", "close", false) { Confirm.resolve(false) }, nl)
+        btns.addView(pillBtn(if (r.action) "Отмена" else "Не отправлять", "close", false) { Confirm.resolve(false) }, nl)
         box.addView(btns)
         val h = tv("Можно ответить голосом: «да» или «нет»", 11.5f, C.SUB)
         h.setPadding(0, dp(8), 0, 0)
@@ -813,7 +875,7 @@ class MainActivity : Activity() {
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         input.imeOptions = EditorInfo.IME_ACTION_SEND
         input.setPadding(dp(16), dp(9), dp(16), dp(9))
-        input.background = bg(C.CARD, dp(22), 1, C.LINE)
+        input.background = CardBg(false, dp(22), 1, C.LINE)
         val actionHolder = FrameLayout(this)
 
         var lastIcon = ""
@@ -855,7 +917,7 @@ class MainActivity : Activity() {
             chip.orientation = LinearLayout.HORIZONTAL
             chip.gravity = Gravity.CENTER_VERTICAL
             chip.setPadding(dp(8), dp(6), dp(8), dp(6))
-            chip.background = bg(C.CARD, dp(16), 1, C.LINE)
+            chip.background = CardBg(false, dp(16), 1, C.LINE)
             val th = if (a.path != null) thumbOf(a.path, 160) else null
             if (th != null) {
                 val iv = ImageView(this)
@@ -1084,6 +1146,11 @@ class MainActivity : Activity() {
         Dialogue.add(li)
         render()
         setAction()
+        sharedItem?.let {
+            sharedItem = null
+            attach = it
+            renderAttach()
+        }
         pushRaw(col) {
             Dialogue.remove(li)
             if (Dialogue.state == Dialogue.State.LISTEN) Dialogue.stopAll()
@@ -1116,7 +1183,7 @@ class MainActivity : Activity() {
         chips.setPadding(0, dp(20), 0, 0)
         val tips = listOf(
             "Сводка", "Нарисуй рыжего кота в космосе", "Что на экране?", "Какая погода?",
-            "Придумай идею для ужина", "Переведи «good luck» на французский", "Что ты умеешь?"
+            "Придумай идею для ужина", "Что мне писали?", "Переведи «good luck» на французский", "Что ты умеешь?"
         )
         for (s in tips) {
             val c = tv(s, 13.5f, C.TEXT)
@@ -1163,8 +1230,12 @@ class MainActivity : Activity() {
                 il.topMargin = dp(2)
                 il.bottomMargin = dp(2)
                 col.addView(iv, il)
-            } else {
-                val lines = s.split("\n")
+            } else for ((isCode, part) in if (mine) listOf(Pair(false, s)) else splitCode(s)) {
+                if (isCode) {
+                    col.addView(codeBlock(part, maxW))
+                    continue
+                }
+                val lines = part.split("\n")
                 val steps = lines.filter { it.startsWith("✓ ") || it.startsWith("✗ ") }
                 val rest = lines.filter { !(it.startsWith("✓ ") || it.startsWith("✗ ")) }.joinToString("\n").trim()
                 if (!mine && steps.isNotEmpty() && (steps.size >= 2 || rest.isNotEmpty())) {
@@ -1189,7 +1260,7 @@ class MainActivity : Activity() {
                         }
                     }
                 } else {
-                    col.addView(textBubble(if (mine) s else md(s), mine, maxW), LinearLayout.LayoutParams(WRAP, WRAP))
+                    col.addView(textBubble(if (mine) part else md(part), mine, maxW), LinearLayout.LayoutParams(WRAP, WRAP))
                 }
             }
         }
@@ -1215,7 +1286,7 @@ class MainActivity : Activity() {
         t.maxWidth = maxW
         if (mine) {
             t.setPadding(dp(13), dp(8), dp(13), dp(8))
-            t.background = bg(C.TILE, dp(18))
+            t.background = CardBg(true, dp(18))
         } else {
             t.setPadding(dp(2), dp(4), dp(6), dp(4))
         }

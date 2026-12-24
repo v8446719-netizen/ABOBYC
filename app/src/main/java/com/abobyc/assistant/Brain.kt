@@ -146,6 +146,11 @@ object Brain {
     }
 
     private fun work(ctx: Context, prefs: Prefs, raw: String, history: List<Msg>, say: (String) -> Unit): String {
+        // режим «Только ИИ»: никаких встроенных шаблонов, всё решает модель
+        if (prefs.aiOnly) {
+            return if (prefs.ai) viaAi(ctx, prefs, raw, history, say)
+            else "Включён режим «Только ИИ», а сам ИИ выключен. Включите «ИИ включён» в настройках."
+        }
         val dr = Imgs.matchDraw(raw)
         if (dr != null) return drawImage(ctx, prefs, dr, say)
         val ca = ChatAssist.match(raw)
@@ -302,6 +307,10 @@ object Brain {
                 continue
             }
             if (a.kind == "AGENT") {
+                if (Macros.danger.containsMatchIn(a.arg) && !Confirm.ask(prefs, "Действие: " + a.arg)) {
+                    out.add("✗ Отменено")
+                    break
+                }
                 val r = Agent.run(ctx, prefs, a.arg, 12, true, say)
                 out.add((if (r.ok) "✓ " else "✗ ") + r.msg)
                 if (!r.ok) break
@@ -326,6 +335,16 @@ object Brain {
             if (!prefs.visualControl && screenKinds.contains(a.kind)) {
                 out.add("✗ Визуальное управление выключено (Вызов → Управление телефоном)")
                 continue
+            }
+            // спрашиваем до того, как уйти из чата, чтобы кнопки были видны
+            val question = when {
+                a.kind == "CALL" -> "Позвонить: " + a.arg
+                (a.kind == "CLICK" || a.kind == "AGENT") && Macros.danger.containsMatchIn(a.arg) -> "Действие: " + a.arg
+                else -> null
+            }
+            if (question != null && !Confirm.ask(prefs, question)) {
+                out.add("✗ Отменено: " + question)
+                break
             }
             val r = Exec.run(ctx, a)
             if (r.ok && toggles.contains(a.kind)) lastAct = a

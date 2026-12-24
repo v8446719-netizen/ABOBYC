@@ -180,6 +180,7 @@ class AbobycAccess : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
+        Macros.onEvent(this, e)
         lastEvent = System.currentTimeMillis()
         val et = e.eventType
         if (et == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || et == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -241,8 +242,10 @@ class AbobycAccess : AccessibilityService() {
     fun leaveOwn(maxMs: Long = 3000L): Boolean {
         if (!ownFront()) return true
         if (Looper.myLooper() == Looper.getMainLooper()) return false
+        val overlay = AssistActivity.cur
         val a = MainActivity.cur
-        if (a != null) a.runOnUiThread { a.moveTaskToBack(true) } else performGlobalAction(GLOBAL_ACTION_HOME)
+        if (overlay != null) overlay.runOnUiThread { overlay.finish() }
+        else if (a != null) a.runOnUiThread { a.moveTaskToBack(true) } else performGlobalAction(GLOBAL_ACTION_HOME)
         val end = System.currentTimeMillis() + maxMs
         while (System.currentTimeMillis() < end) {
             Thread.sleep(70)
@@ -413,6 +416,23 @@ class AbobycAccess : AccessibilityService() {
     }
 
     fun typeText(text: String): Boolean = typeInOtherApp(text)
+
+    /** Набор PIN по кнопкам на экране, когда обычного поля ввода нет. */
+    fun tapDigits(digits: String): Boolean {
+        if (digits.length !in 4..16 || !digits.all { it in '0'..'9' } || ownFront()) return false
+        val list = nodes()
+        val keys = digits.toSet().associateWith { d ->
+            // подпись кнопки бывает «2» или «2, ABC»
+            val label = Regex("^$d(?:[, ]+[A-Za-zА-Яа-я+ ]*)?$")
+            list.firstOrNull { label.matches(it.label.trim()) }
+        }
+        if (keys.values.any { it == null }) return false
+        for (d in digits) {
+            clickNode(keys[d] ?: return false)
+            Thread.sleep(180)
+        }
+        return true
+    }
 
     /** Нажимает «Отправить» в мессенджере. */
     fun pressSend(): Boolean {

@@ -203,13 +203,21 @@ class IslandService : Service(), Dialogue.Listener {
             evaluate()
             // при выключенном экране проверяем реже, чтобы беречь батарею
             val on = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
-            h.postDelayed(this, if (on) 600L else 2000L)
+            h.postDelayed(this, if (on) 300L else 2000L)
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    private val screenWatch = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            poke()
+            h.postDelayed({ evaluate() }, 700L)
+        }
+    }
+    private var watching = false
 
     override fun onCreate() {
         super.onCreate()
@@ -242,6 +250,13 @@ class IslandService : Service(), Dialogue.Listener {
         running = true
         inst = this
         build()
+        val screenEvents = android.content.IntentFilter(Intent.ACTION_SCREEN_ON)
+        screenEvents.addAction(Intent.ACTION_SCREEN_OFF)
+        screenEvents.addAction(Intent.ACTION_USER_PRESENT)
+        // это системные события, чужие приложения их отправить не могут
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenWatch, screenEvents, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screenWatch, screenEvents)
+        watching = true
         Dialogue.add(this)
         Dialogue.setWake(prefs.wake)
         h.post(tick)
@@ -255,6 +270,8 @@ class IslandService : Service(), Dialogue.Listener {
     override fun onDestroy() {
         running = false
         inst = null
+        if (watching) unregisterReceiver(screenWatch)
+        watching = false
         Dialogue.remove(this)
         Dialogue.setWake(false)
         h.removeCallbacksAndMessages(null)
@@ -304,12 +321,26 @@ class IslandService : Service(), Dialogue.Listener {
         evaluate()
         h.removeCallbacks(recheck)
         h.postDelayed(recheck, 120L)
+        h.postDelayed(recheck, 320L)
     }
 
     /** Вырез камеры, если островок встроен вокруг неё. */
     private var cam: android.graphics.Rect? = null
 
-    private fun cameraRect(): android.graphics.Rect? = try {
+    private var waveBox: View? = null
+
+    /** -1 камера в левом углу, 1 в правом, 0 по центру. */
+    private var camSide = 0
+
+    private fun px(v: Float): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun statusHeight(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else px(28f)
+    }
+
+    /** Где объектив по данным системы. */
+    private fun detectCamera(): android.graphics.Rect? = try {
         val cut = when {
             Build.VERSION.SDK_INT >= 30 ->
                 (getSystemService(Context.WINDOW_SERVICE) as WindowManager).maximumWindowMetrics.windowInsets.displayCutout
@@ -317,26 +348,83 @@ class IslandService : Service(), Dialogue.Listener {
                 (getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(0).cutout
             else -> null
         }
-        cut?.boundingRects?.firstOrNull { it.top < resources.displayMetrics.density * 40 }
+        val found = cut?.boundingRects?.firstOrNull { it.top < px(60f) }
+        if (found == null) null else {
+            val box = android.graphics.Rect(found)
+            if (Build.VERSION.SDK_INT >= 31) {
+                // точный контур выреза обычно намного меньше прямоугольника
+                val path = cut?.cutoutPath
+                if (path != null) {
+                    val f = android.graphics.RectF()
+                    path.computeBounds(f, true)
+                    val exact = android.graphics.Rect()
+                    f.roundOut(exact)
+                    if (!exact.isEmpty && android.graphics.Rect.intersects(exact, box) &&
+                        exact.width() <= box.width() + 2 && exact.height() <= box.height() + 2
+                    ) box.set(exact)
+                }
+            }
+            // многие телефоны отдают вырез от самого верха экрана: объектив внизу этой полосы
+            if (box.height() > box.width() * 1.15f) box.top = box.bottom - box.width()
+            box
+        }
     } catch (e: Exception) {
         null
     }
 
+    /** Камера: найденная сама или указанная вручную, плюс подстройка пользователя. */
+    private fun cameraRect(): android.graphics.Rect? {
+        val screen = resources.displayMetrics.widthPixels
+        val pick = prefs.islandCamPos
+        val rect = if (pick == 0) detectCamera() else {
+            val half = px(11f)
+            val cx = when (pick) {
+                1 -> px(28f)
+                3 -> screen - px(28f)
+                else -> screen / 2
+            }
+            val cy = statusHeight() / 2
+            android.graphics.Rect(cx - half, cy - half, cx + half, cy + half)
+        }
+        rect?.offset(px(prefs.islandCamDx.toFloat()), px(prefs.islandCamDy.toFloat()))
+        return rect
+    }
+
+    private fun camHeight(hole: android.graphics.Rect): Int =
+        maxOf(px(26f * prefs.islandScale.coerceIn(0.6f, 1.8f)), hole.height() + px(6f))
+
     private fun position(params: WindowManager.LayoutParams) {
         val hole = cam
         if (hole == null) {
+            params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             params.x = prefs.islandX
-            params.y = if (prefs.islandY < 0) (resources.displayMetrics.density * 30).toInt() else prefs.islandY
+            params.y = if (prefs.islandY < 0) px(30f) else prefs.islandY
             return
         }
-        val dp = resources.displayMetrics.density
-        val height = maxOf((30 * dp * prefs.islandScale.coerceIn(0.6f, 1.8f)).toInt(), hole.height() + (8 * dp).toInt())
-        params.x = hole.centerX() - resources.displayMetrics.widthPixels / 2
-        params.y = maxOf(0, hole.centerY() - height / 2)
+        val screen = resources.displayMetrics.widthPixels
+        // в углу островок растёт от камеры внутрь экрана
+        when (camSide) {
+            -1 -> {
+                params.gravity = Gravity.TOP or Gravity.LEFT
+                params.x = maxOf(0, hole.left - px(4f))
+            }
+            1 -> {
+                params.gravity = Gravity.TOP or Gravity.RIGHT
+                params.x = maxOf(0, screen - hole.right - px(4f))
+            }
+            else -> {
+                params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                params.x = hole.centerX() - screen / 2
+            }
+        }
+        params.y = maxOf(0, hole.centerY() - camHeight(hole) / 2)
     }
 
     /** Ставит островок на место, выбранное для текущего экрана. */
     private fun place() {
+        var real = AbobycAccess.inst?.foreground() ?: ""
+        if (real.contains("systemui") || real == "android" || real.contains("permissioncontroller")) real = ""
+        if (real.isNotEmpty()) IslandRules.fg = real
         val z = IslandRules.zoneNow(this)
         val params = lp ?: return
         val r = root ?: return
@@ -385,34 +473,64 @@ class IslandService : Service(), Dialogue.Listener {
         w.color = look.wave
         cam = if (prefs.islandCamera && resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) cameraRect() else null
         val hole = cam
-        val dp8 = (resources.displayMetrics.density * 8).toInt()
-        if (hole == null) {
-            p.addView(w, LinearLayout.LayoutParams(d(30f), d(22f)))
-        } else {
-            // две равные половины по бокам, между ними место под камеру
-            val left = LinearLayout(this)
-            left.gravity = Gravity.CENTER
-            left.addView(w, LinearLayout.LayoutParams(d(30f), d(22f)))
-            p.addView(left, LinearLayout.LayoutParams(d(64f), WRAP))
-            p.addView(View(this), LinearLayout.LayoutParams(hole.width() + dp8, 1))
-            p.setPadding(d(4f), d(3f), d(4f), d(3f))
-            p.minimumHeight = maxOf(d(30f), hole.height() + dp8)
-        }
+        val screen = resources.displayMetrics.widthPixels
+        camSide = if (hole == null) 0 else if (hole.centerX() < screen * 0.33f) -1 else if (hole.centerX() > screen * 0.67f) 1 else 0
         val t = TextView(this)
         t.setTextColor(text)
-        t.textSize = 13f * sc
         t.maxLines = 1
         t.ellipsize = android.text.TextUtils.TruncateAt.END
-        t.maxWidth = (resources.displayMetrics.widthPixels * 0.62f).toInt()
-        val lpT = LinearLayout.LayoutParams(WRAP, WRAP)
-        lpT.leftMargin = d(8f)
-        if (hole != null) {
-            lpT.width = d(64f)
-            lpT.leftMargin = 0
+        waveBox = null
+        if (hole == null) {
+            p.addView(w, LinearLayout.LayoutParams(d(30f), d(22f)))
+            t.textSize = 13f * sc
+            t.maxWidth = (screen * 0.62f).toInt()
+            val lpT = LinearLayout.LayoutParams(WRAP, WRAP)
+            lpT.leftMargin = d(8f)
+            p.addView(t, lpT)
+            r.addView(p, LinearLayout.LayoutParams(WRAP, WRAP))
+        } else {
+            val height = camHeight(hole)
+            val side = LinearLayout(this)
+            side.gravity = Gravity.CENTER
+            side.addView(w, LinearLayout.LayoutParams(d(18f), minOf(d(14f), height - px(6f))))
+            waveBox = side
+            val gap = View(this)
+            val gapW = hole.width() + px(8f)
+            t.textSize = 11f * minOf(sc, 1.2f)
+            t.includeFontPadding = false
             t.gravity = Gravity.CENTER
+            p.setPadding(0, 0, 0, 0)
+            p.background = bg(fill, (height / 2f * prefs.islandRadius.coerceIn(0, 100) / 100f).toInt(), maxOf(1, px(1f)), stroke)
+            p.elevation = 0f
+            when (camSide) {
+                -1 -> {
+                    p.addView(gap, LinearLayout.LayoutParams(gapW, 1))
+                    p.addView(side, LinearLayout.LayoutParams(d(28f), height))
+                    t.maxWidth = d(110f)
+                    p.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
+                    p.setPadding(0, 0, px(6f), 0)
+                }
+                1 -> {
+                    t.maxWidth = d(110f)
+                    p.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
+                    p.addView(side, LinearLayout.LayoutParams(d(28f), height))
+                    p.addView(gap, LinearLayout.LayoutParams(gapW, 1))
+                    p.setPadding(px(6f), 0, 0, 0)
+                }
+                else -> {
+                    // по бокам от камеры равные половины, иначе она уедет из середины
+                    p.addView(side, LinearLayout.LayoutParams(d(30f), height))
+                    p.addView(gap, LinearLayout.LayoutParams(gapW, 1))
+                    p.addView(t, LinearLayout.LayoutParams(d(30f), WRAP))
+                }
+            }
+            r.gravity = when (camSide) {
+                -1 -> Gravity.LEFT
+                1 -> Gravity.RIGHT
+                else -> Gravity.CENTER_HORIZONTAL
+            }
+            r.addView(p, LinearLayout.LayoutParams(WRAP, height))
         }
-        p.addView(t, lpT)
-        r.addView(p, LinearLayout.LayoutParams(WRAP, WRAP))
 
         val c = TextView(this)
         c.setTextColor(0xFFFFFFFF.toInt())
@@ -442,7 +560,6 @@ class IslandService : Service(), Dialogue.Listener {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
-        params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         position(params)
         // разрешаем заходить в область выреза камеры
         if (Build.VERSION.SDK_INT >= 28) {
@@ -479,15 +596,30 @@ class IslandService : Service(), Dialogue.Listener {
             Dialogue.State.SPEAK -> t.text = L.tr("Отвечаю…")
             else -> t.text = idle
         }
-        t.visibility = if (prefs.islandCompact && Dialogue.state == Dialogue.State.IDLE) {
-            if (cam != null) View.INVISIBLE else View.GONE
-        } else View.VISIBLE
-        if (cam != null && Dialogue.state == Dialogue.State.IDLE) t.text = "ABOBYC"
+        val idleNow = Dialogue.state == Dialogue.State.IDLE
+        if (cam == null) {
+            t.visibility = if (prefs.islandCompact && idleNow) View.GONE else View.VISIBLE
+            return
+        }
+        // вокруг камеры: в покое только маленькая капсула, текст появляется при разговоре
+        val sc = prefs.islandScale.coerceIn(0.6f, 1.8f)
+        if (camSide == 0) {
+            val width = px((if (idleNow) 30f else 76f) * sc)
+            for (v in listOfNotNull(waveBox, t)) {
+                val lp = v.layoutParams ?: continue
+                lp.width = width
+                v.layoutParams = lp
+            }
+            t.visibility = if (idleNow) View.INVISIBLE else View.VISIBLE
+        } else {
+            t.visibility = if (idleNow) View.GONE else View.VISIBLE
+        }
     }
 
     private fun touch(e: MotionEvent, params: WindowManager.LayoutParams): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                place()
                 downX = e.rawX
                 downY = e.rawY
                 startX = params.x

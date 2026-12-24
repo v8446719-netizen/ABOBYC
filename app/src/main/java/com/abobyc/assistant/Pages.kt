@@ -111,7 +111,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             r.gravity = Gravity.CENTER_VERTICAL
             r.setPadding(dp(18), dp(16), dp(18), dp(16))
             val on = prefs.islandMode == m.third
-            r.background = bg(C.CARD, dp(26), if (on) 2 else 0, if (on) C.ACC1 else 0)
+            r.background = CardBg(false, dp(26), if (on) 2 else 0, if (on) C.ACC1 else 0)
             val tc2 = vbox()
             tc2.addView(tv(m.first, 17f, C.TEXT, true))
             tc2.addView(tv(m.second, 13f, C.SUB))
@@ -248,7 +248,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         tabs.setPadding(0, dp(16), 0, dp(4))
         val t1 = tv("Мои сценарии", 15f, C.TEXT, true)
         t1.setPadding(dp(18), dp(10), dp(18), dp(10))
-        t1.background = bg(C.TILE, dp(22))
+        t1.background = CardBg(true, dp(22))
         val t2 = tv("Импорт", 15f, C.SUB, true)
         t2.setPadding(dp(18), dp(10), dp(18), dp(10))
         t2.setOnClickListener { importScenario() }
@@ -285,7 +285,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         for (t in templates) {
             val c = vbox()
             c.setPadding(dp(16), dp(16), dp(16), dp(16))
-            c.background = bg(C.CARD, dp(24))
+            c.background = CardBg(false, dp(24))
             c.addView(tv(t.name, 16f, C.TEXT, true))
             val d = tv(t.cmds, 12f, C.SUB)
             d.maxLines = 3
@@ -519,6 +519,43 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         val col = vbox()
         col.addView(group(
             toggleRow("db", "Сохранять историю чатов", "Временный чат не сохраняется никогда", prefs.saveHistory) { prefs.saveHistory = it }
+        ))
+        col.addView(group(
+            menuRow("download", "Сохранить резервную копию", "Чаты, память, настройки, картинки. Без ключей ИИ") {
+                a.createFile("abobyc-backup.zip", "application/zip") { uri ->
+                    if (uri != null) {
+                        val app = a.applicationContext
+                        a.toast("Сохраняю…")
+                        Thread {
+                            val ok = Backup.export(app, uri)
+                            a.runOnUiThread { a.toast(if (ok) "Копия сохранена" else "Не получилось сохранить копию") }
+                        }.start()
+                    }
+                }
+            },
+            menuRow("refresh", "Восстановить из копии", "Заменит текущие чаты и настройки") {
+                confirmDialog("Восстановить из копии?", "Текущие чаты и настройки будут заменены. Открывайте только свои копии.", "Выбрать файл") {
+                    a.pickContent("*/*") { uri ->
+                        if (uri != null) {
+                            val app = a.applicationContext
+                            a.toast("Восстанавливаю…")
+                            Dialogue.newChat(false)
+                            Thread {
+                                val ok = Backup.restore(app, uri)
+                                a.runOnUiThread {
+                                    if (ok) {
+                                        Fx.load(prefs)
+                                        L.en = prefs.appLang == 1
+                                        Dialogue.newChat(false)
+                                        a.recreateTheme()
+                                    }
+                                    a.toast(if (ok) "Восстановлено" else "Это не копия ABOBYC или файл повреждён")
+                                }
+                            }.start()
+                        }
+                    }
+                }
+            }
         ))
         col.addView(group(
             menuRow("book", "Заметки", "Созданные командой «запомни …»") { a.push("Заметки") { notesPage() } },

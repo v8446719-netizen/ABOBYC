@@ -56,7 +56,7 @@ object C {
         Theme("Лайм", h("#A3E635"), h("#4ADE80"), h("#000000"), h("#10130C"), h("#1A2210"), h("#232C16")),
         Theme("Янтарь", h("#FFB020"), h("#FF7A00"), h("#000000"), h("#14110B"), h("#241C0E"), h("#2E2412")),
         Theme("Лёд", h("#7DD3FC"), h("#38BDF8"), h("#000000"), h("#0B1116"), h("#112230"), h("#172C3E")),
-        Theme("Графит", h("#FFFFFF"), h("#9CA3AF"), h("#0B0B0D"), h("#17171A"), h("#232328"), h("#2C2C32")),
+        Theme("Графит", h("#5B6372"), h("#2A2E37"), h("#0B0B0D"), h("#17171A"), h("#232328"), h("#2C2C32")),
         Theme("Закат", h("#FF7A59"), h("#FF2D95"), h("#000000"), h("#150E0E"), h("#271512"), h("#32191A")),
         Theme("Изумруд", h("#34D399"), h("#10B981"), h("#000000"), h("#0B1410"), h("#10261D"), h("#173528"))
     )
@@ -77,6 +77,9 @@ object C {
     val WARN = h("#FFD60A")
 
     val themeNames: Array<String> get() = themes.map { it.name }.toTypedArray()
+
+    /** Насколько прозрачны карточки и кнопки, 0..85 %. 0 — сплошные. */
+    var cardClear = 0
 
     fun applyTheme(i: Int) {
         val t = themes[i.coerceIn(0, themes.size - 1)]
@@ -111,6 +114,26 @@ fun bg(color: Int, radiusPx: Int, strokePx: Int = 0, strokeColor: Int = 0): Grad
     d.cornerRadius = radiusPx.toFloat()
     if (strokePx > 0) d.setStroke(strokePx, strokeColor)
     return d
+}
+
+/** Фон карточки или плитки с настраиваемой прозрачностью. Умеет перекрашиваться на лету. */
+class CardBg(private val tile: Boolean, radiusPx: Int, strokePx: Int = 0, strokeColor: Int = 0) : GradientDrawable() {
+    init {
+        shape = RECTANGLE
+        cornerRadius = radiusPx.toFloat()
+        if (strokePx > 0) setStroke(strokePx, strokeColor)
+        refresh()
+    }
+
+    fun refresh() {
+        setColor(C.alpha(if (tile) C.TILE else C.CARD, 255 * (100 - C.cardClear) / 100))
+    }
+}
+
+/** Перекрашивает все карточки внутри view, не пересоздавая экран. */
+fun refreshCardBg(v: View) {
+    (v.background as? CardBg)?.refresh()
+    if (v is ViewGroup) for (i in 0 until v.childCount) refreshCardBg(v.getChildAt(i))
 }
 
 fun grad(c1: Int, c2: Int, radiusPx: Int): GradientDrawable {
@@ -456,7 +479,7 @@ fun Context.checkRow(icon: String?, title: String, sub: String?, checked: Boolea
 fun Context.group(rows: List<View>): LinearLayout {
     val g = LinearLayout(this)
     g.orientation = LinearLayout.VERTICAL
-    g.background = bg(C.CARD, dp(28))
+    g.background = CardBg(false, dp(28))
     g.setPadding(0, dp(4), 0, dp(4))
     for ((i, r) in rows.withIndex()) {
         if (i > 0) {
@@ -480,7 +503,7 @@ fun Context.group(vararg rows: View): LinearLayout = group(rows.toList())
 fun Context.card(content: View, padDp: Int = 16): LinearLayout {
     val g = LinearLayout(this)
     g.orientation = LinearLayout.VERTICAL
-    g.background = bg(C.CARD, dp(28))
+    g.background = CardBg(false, dp(28))
     g.setPadding(dp(padDp), dp(padDp), dp(padDp), dp(padDp))
     g.addView(content, LinearLayout.LayoutParams(MATCH, WRAP))
     val gl = LinearLayout.LayoutParams(MATCH, WRAP)
@@ -571,7 +594,7 @@ fun Context.chipsRow(title: String, options: List<String>, current: Int, onPick:
     fun paint(sel: Int) {
         for ((i, c) in chips.withIndex()) {
             val on = i == sel
-            c.background = if (on) LiquidBg(dp(20).toFloat()) else bg(C.TILE, dp(20), 1, C.LINE)
+            c.background = if (on) LiquidBg(dp(20).toFloat()) else CardBg(true, dp(20), 1, C.LINE)
             c.setTextColor(if (on) C.ON_ACC else C.TEXT)
         }
     }
@@ -619,7 +642,7 @@ fun Context.field(hint: String, init: String, multi: Boolean = false): EditText 
     et.setHintTextColor(C.SUB)
     et.setTextColor(C.TEXT)
     et.textSize = 16f
-    et.background = bg(C.TILE, dp(18))
+    et.background = CardBg(true, dp(18))
     et.setPadding(dp(16), dp(13), dp(16), dp(13))
     if (multi) {
         et.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE

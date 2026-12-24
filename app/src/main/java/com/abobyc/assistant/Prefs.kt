@@ -219,6 +219,11 @@ class Prefs(ctx: Context) {
         get() = bool("bg_move", true)
         set(v) = putB("bg_move", v)
 
+    /** Прозрачность карточек в приложении, 0..85 %. */
+    var cardClear: Int
+        get() = int("card_clear", 0).coerceIn(0, 85)
+        set(v) = putI("card_clear", v)
+
     /** Затемнение своей картинки: 0 слабое, 1 среднее, 2 сильное. */
     var bgDim: Int
         get() = int("bg_dim", 1)
@@ -239,11 +244,11 @@ class Prefs(ctx: Context) {
     private fun zk(k: String): String = if (IslandRules.zone == 0) k else k + IslandRules.zone
 
     var islandX: Int
-        get() = int(zk("isl_x"), int("isl_x", 0))
+        get() = int(zk("isl_x"), 0)
         set(v) = putI(zk("isl_x"), v)
 
     var islandY: Int
-        get() = int(zk("isl_y"), int("isl_y", -1))
+        get() = int(zk("isl_y"), -1)
         set(v) = putI(zk("isl_y"), v)
 
     fun resetIslandPos() {
@@ -264,9 +269,32 @@ class Prefs(ctx: Context) {
         set(v) = putB("island_camera", v)
 
     /** Закрепить: без перетаскивания. */
-    var islandPinned: Boolean
-        get() = bool("island_pinned", false)
-        set(v) = putB("island_pinned", v)
+    /** Где камера: 0 найти самому, 1 слева, 2 по центру, 3 справа. */
+    var islandCamPos: Int
+        get() = int("island_cam_pos", 0)
+        set(v) = putI("island_cam_pos", v)
+
+    /** Подстройка островка у камеры, dp. */
+    var islandCamDx: Int
+        get() = int("island_cam_dx", 0)
+        set(v) = putI("island_cam_dx", v)
+
+    var islandCamDy: Int
+        get() = int("island_cam_dy", 0)
+        set(v) = putI("island_cam_dy", v)
+
+    /** Закреплён ли островок на экране z: 0 приложения, 1 рабочий стол, 2 блокировка. */
+    fun pinnedOn(z: Int): Boolean = bool(if (z == 0) "island_pinned" else "island_pinned$z", bool("island_pinned", false))
+
+    fun setPinnedOn(z: Int, v: Boolean) {
+        // до первого изменения экраны брали общее значение: фиксируем его, чтобы они не менялись вместе
+        val before = listOf(pinnedOn(0), pinnedOn(1), pinnedOn(2))
+        for (i in 0..2) putB(if (i == 0) "island_pinned" else "island_pinned$i", if (i == z) v else before[i])
+    }
+
+    /** Замок того экрана, где островок находится сейчас. */
+    val islandPinned: Boolean
+        get() = pinnedOn(IslandRules.zone)
 
     /** 0 чёрный, 1 стекло, 2 акцент, 3 контур. */
     var islandStyle: Int
@@ -351,6 +379,16 @@ class Prefs(ctx: Context) {
         get() = bool("ask_before_send", true)
         set(v) = putB("ask_before_send", v)
 
+    /** Спрашивать перед звонком, удалением и оплатой. */
+    var askDanger: Boolean
+        get() = bool("ask_danger", true)
+        set(v) = putB("ask_danger", v)
+
+    var macrosJson: String
+        get() = str("macros", "{}")
+        set(v) = putS("macros", v)
+
+
     /** Авто-выбор рабочего ИИ: сервисы проверяются по здоровью, неработающие пропускаются. */
     var aiAuto: Boolean
         get() = bool("ai_auto", true)
@@ -368,6 +406,11 @@ class Prefs(ctx: Context) {
         set(v) = putB("image_prompt_ai", v)
 
     /** ИИ понимает свободную речь (любой порядок слов, лишние слова). */
+    /** Только ИИ: встроенный разбор команд выключен. */
+    var aiOnly: Boolean
+        get() = bool("ai_only", false)
+        set(v) = putB("ai_only", v)
+
     var aiFirst: Boolean
         get() = bool("ai_first", true)
         set(v) = putB("ai_first", v)

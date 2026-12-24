@@ -33,8 +33,8 @@ fun Pages.themePage(): View {
     }
     col.addView(group(rows))
     col.addView(sectionLabel("Фон"))
-    fun pickOwn() {
-        a.pickContent("*/*") { uri ->
+    fun pickOwn(mime: String = "*/*") {
+        a.pickContent(mime) { uri ->
             if (uri != null) {
                 a.toast("Загружаю фон…")
                 val app = a.applicationContext
@@ -57,7 +57,8 @@ fun Pages.themePage(): View {
             a.recreateTheme()
         }
     })
-    col.addView(pillBtn("Выбрать картинку или видео", "plus") { pickOwn() })
+    col.addView(pillBtn("Фото или гифка", "image") { pickOwn("image/*") })
+    col.addView(pillBtn("Видео", "play", false) { pickOwn("video/*") })
     col.addView(hintText("Подойдут фото, GIF, WebP и видео MP4 или WebM до 150 МБ. Видео идёт без звука. Анимация GIF и WebP работает с Android 9."))
     if (prefs.bgStyle == 4) {
         col.addView(group(
@@ -71,6 +72,12 @@ fun Pages.themePage(): View {
             }
         ))
     }
+    col.addView(card(sliderRow("Прозрачность карточек", 0, 85, prefs.cardClear, { v -> "$v%" }) { v ->
+        prefs.cardClear = v
+        C.cardClear = v
+        refreshCardBg(a.window.decorView)
+    }, 0))
+    col.addView(hintText("0% — сплошные карточки. Чем больше, тем сильнее сквозь них виден фон. На чистом чёрном фоне разница почти незаметна."))
     col.addView(hintText("Тема меняет цвет акцентов, кнопок и островка. Оформление самого островка — Вызов → Оформление островка."))
     col.addView(sectionLabel("Чат"))
     col.addView(chipsRow("Размер текста в чате", listOf("Компактный", "Обычный", "Крупный"), prefs.chatSize.coerceIn(0, 2)) { prefs.chatSize = it })
@@ -119,7 +126,9 @@ fun Pages.islandStylePage(): View {
             prefs.islandCamera = it
             IslandService.inst?.reloadLayout()
         },
-        toggleRow("lock", "Закрепить на месте", "Выключает перетаскивание. Без этого перетащите островок отдельно на рабочем столе, в приложении и на блокировке", prefs.islandPinned) { prefs.islandPinned = it },
+        toggleRow("lock", "Закрепить в приложениях", "Выключает перетаскивание только в приложениях", prefs.pinnedOn(0)) { prefs.setPinnedOn(0, it) },
+        toggleRow("lock", "Закрепить на рабочем столе", "Своё место и свой замок", prefs.pinnedOn(1)) { prefs.setPinnedOn(1, it) },
+        toggleRow("lock", "Закрепить на экране блокировки", "Своё место и свой замок", prefs.pinnedOn(2)) { prefs.setPinnedOn(2, it) },
         menuRow("refresh", "Вернуть на место по умолчанию", null) {
             val s = IslandService.inst
             if (s != null) s.resetPosition() else {
@@ -128,6 +137,21 @@ fun Pages.islandStylePage(): View {
             a.toast("Готово")
         }
     ))
+    col.addView(card(vbox().also {
+        it.addView(chipsRow("Где камера", listOf("Найти самому", "Слева", "По центру", "Справа"), prefs.islandCamPos.coerceIn(0, 3)) { v ->
+            prefs.islandCamPos = v
+            apply()
+        })
+        it.addView(sliderRow("Подвинуть вбок", -40, 40, prefs.islandCamDx, { v -> "$v" }) { v ->
+            prefs.islandCamDx = v
+            apply()
+        })
+        it.addView(sliderRow("Подвинуть вверх-вниз", -20, 20, prefs.islandCamDy, { v -> "$v" }) { v ->
+            prefs.islandCamDy = v
+            apply()
+        })
+    }))
+    col.addView(hintText("Эти три настройки работают, когда включено «Встроить вокруг камеры»."))
     col.addView(hintText("Перетащите островок пальцем, чтобы переместить. Долгое нажатие — открыть приложение."))
     if (!IslandService.running) col.addView(hintText("Включите островок на вкладке «Вызов», чтобы видеть изменения сразу."))
     return col

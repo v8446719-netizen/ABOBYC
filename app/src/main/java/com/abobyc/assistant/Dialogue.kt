@@ -167,6 +167,7 @@ object Dialogue {
     }
 
     fun stopAll() {
+        Macros.stop = true
         if (Confirm.pending != null) Confirm.resolve(false)
         Speaker.stop()
         Brain.cancel()
@@ -211,7 +212,7 @@ object Dialogue {
                 Confirm.resolve(yn)
                 setState(State.THINK)
             } else {
-                notice("Сначала ответьте: отправить сообщение? «Да» или «Нет».")
+                notice("Сначала ответьте на вопрос: «Да» или «Нет».")
             }
             return
         }
@@ -221,12 +222,34 @@ object Dialogue {
         persist()
         for (l in listeners) l.onChanged()
         setState(State.THINK)
+        if (Macros.handle(c, prefs, text) { msg -> deliver("", msg, emptyList(), byVoice) }) return
+        if (!prefs.aiOnly && Notifs.isRequest(text)) {
+            digest(c, prefs, byVoice)
+            return
+        }
         val learned = if (prefs.memoryOn && prefs.autoMemory) Memo.learn(prefs, text) else emptyList()
         val hist = ArrayList<Msg>(messages)
         Brain.handle(c, prefs, text, hist, { s ->
             for (l in listeners) l.onNotice(s)
         }) { answer ->
             deliver(text, answer, learned, byVoice)
+        }
+    }
+
+    private fun digest(c: Context, prefs: Prefs, byVoice: Boolean) {
+        val list = Notifs.dump()
+        if (!Notifs.enabled(c)) {
+            deliver("", "Нет доступа к уведомлениям. Включите: Настройки → Сводка уведомлений.", emptyList(), byVoice)
+        } else if (list.isEmpty()) {
+            deliver("", "Новых уведомлений нет.", emptyList(), byVoice)
+        } else {
+            val item = Attach.Item("file", "Уведомления", null, null, list.takeLast(8000))
+            val q = "Коротко перескажи, что мне писали и что произошло. Сначала важное от людей, рекламу пропусти."
+            Brain.attach(c, prefs, q, item, "auto", ArrayList<Msg>(), { s ->
+                for (l in listeners) l.onNotice(s)
+            }) { answer ->
+                deliver("", answer, emptyList(), byVoice)
+            }
         }
     }
 
@@ -251,7 +274,7 @@ object Dialogue {
 
     private fun deliver(userText: String, answer0: String, learned: List<String>, byVoice: Boolean) {
         val mem = if (learned.isEmpty()) "" else "🧠 Запомнил: " + learned.joinToString("; ")
-        val answer = if (mem.isEmpty()) answer0 else if (answer0.isBlank()) mem else answer0 + "\n" + mem
+        val answer = if (mem.isEmpty()) answer0.ifBlank { "Команда не дала ответа. Попробуйте сказать иначе." } else if (answer0.isBlank()) mem else answer0 + "\n" + mem
         messages.add(Msg("a", answer, System.currentTimeMillis()))
         persist()
         // в «островке» не должно быть служебных меток картинок
@@ -270,13 +293,14 @@ object Dialogue {
     fun onConfirm(active: Boolean) {
         val r = Confirm.pending
         if (active && r != null) {
-            val q = "Отправить «" + r.text.take(120) + "»" + (if (r.where.isNotEmpty()) " → " + r.where else "") + "? Скажите «да» или «нет»."
+            val q = if (r.action) r.text + ". Выполнить? Скажите «да» или «нет»."
+            else "Отправить «" + r.text.take(120) + "»" + (if (r.where.isNotEmpty()) " → " + r.where else "") + "? Скажите «да» или «нет»."
             for (l in listeners) {
                 l.onChanged()
                 l.onNotice(q)
             }
             if (voiceTurn) {
-                Speaker.say("Отправить сообщение? Скажите да или нет.") { listenKeep() }
+                Speaker.say(if (r.action) "Выполнить это действие? Скажите да или нет." else "Отправить сообщение? Скажите да или нет.") { listenKeep() }
             }
         } else {
             for (l in listeners) l.onChanged()

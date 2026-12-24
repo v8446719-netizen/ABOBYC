@@ -9,7 +9,7 @@ import android.service.voice.VoiceInteractionSessionService
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 
-/** Делает ABOBYC «цифровым помощником Android»: долгое нажатие «Домой» открывает чат и сразу слушает. */
+/** Делает ABOBYC «цифровым помощником Android»: долгое нажатие «Домой» открывает шторку помощника и сразу слушает. */
 class AssistService : VoiceInteractionService()
 
 class AssistSessionService : VoiceInteractionSessionService() {
@@ -19,9 +19,8 @@ class AssistSessionService : VoiceInteractionSessionService() {
 class AssistSession(ctx: Context) : VoiceInteractionSession(ctx) {
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        val i = Intent(context, MainActivity::class.java)
+        val i = Intent(context, AssistActivity::class.java)
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        i.putExtra("listen", true)
         try {
             startAssistantActivity(i)
         } catch (e: Exception) {

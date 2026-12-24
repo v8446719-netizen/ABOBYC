@@ -536,6 +536,8 @@ object L {
         dict["Загрузка началась. Когда закончится, нажмите на уведомление и установите."] = "Download started. When it finishes, tap the notification to install."
         dict["Не удалось скачать обновление"] = "Could not download the update"
         dict["Думаю…"] = "Thinking…"
+        dict["Прозрачность карточек"] = "Card transparency"
+        dict["0% — сплошные карточки. Чем больше, тем сильнее сквозь них виден фон. На чистом чёрном фоне разница почти незаметна."] = "0% means solid cards. The higher the value, the more of the background shows through. On a pure black background the difference is barely visible."
         dict["Ожидает"] = "Waiting"
     }
 

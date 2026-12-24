@@ -7,4 +7,12 @@
         <item name="android:colorAccent">#FFFFFF</item>
         <item name="android:textColorHint">#8E8E99</item>
     </style>
+    <style name="Theme.Abobyc.Overlay" parent="Theme.Abobyc">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Translucent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.45</item>
+    </style>
 </resources>

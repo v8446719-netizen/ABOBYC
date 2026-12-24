@@ -37,6 +37,10 @@ private val density: Float get() = Resources.getSystem().displayMetrics.density
 fun neon(): IntArray {
     val hsv = FloatArray(3)
     Color.colorToHSV(C.ACC1, hsv)
+    // тёмный графит: серебряная кромка, иначе её не видно
+    if (hsv[1] < 0.3f && hsv[2] < 0.5f) return intArrayOf(
+        0xFF6B7280.toInt(), 0xFFD1D5DB.toInt(), 0xFF374151.toInt(), 0xFF9CA3AF.toInt(), 0xFF6B7280.toInt()
+    )
     return if (hsv[1] < 0.1f) intArrayOf(
         0xFF5EF2FF.toInt(), 0xFF9D7BFF.toInt(), 0xFFFF5EC4.toInt(), 0xFFFFD36E.toInt(), 0xFF5EF2FF.toInt()
     ) else intArrayOf(C.ACC1, C.ACC2, Fx.lighten(C.ACC1, 0.75f), C.ACC2, C.ACC1)

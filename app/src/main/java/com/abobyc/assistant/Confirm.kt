@@ -7,7 +7,7 @@ import java.util.concurrent.TimeUnit
 
 /** Подтверждение перед отправкой: ассистент показывает текст и ждёт «да» или «нет». */
 object Confirm {
-    class Req(val text: String, val where: String)
+    class Req(val text: String, val where: String, val action: Boolean = false)
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -23,10 +23,17 @@ object Confirm {
     /** Вызывать только из фонового потока. true — можно отправлять. */
     fun gate(prefs: Prefs, text: String, where: String): Boolean {
         if (!prefs.confirmSend) return true
+        return wait(Req(text, where))
+    }
+
+    /** Подтверждение опасного действия. Только из фонового потока. */
+    fun ask(prefs: Prefs, what: String): Boolean = !prefs.askDanger || wait(Req(what, "", true))
+
+    private fun wait(req: Req): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper()) return false
         val l = CountDownLatch(1)
         synchronized(this) {
-            pending = Req(text, where)
+            pending = req
             latch = l
             answer = false
         }
