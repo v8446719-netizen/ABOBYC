@@ -23,7 +23,10 @@ import android.speech.SpeechRecognizer
  */
 class Voice(private val ctx: Context, private val cb: Callback) {
     /** Чужой сервис распознавания (лучше Google). Наш собственный — заглушка для цифрового помощника. */
+    private var other: android.content.ComponentName? = null
+
     private fun otherRecognizer(): android.content.ComponentName? {
+        other?.let { return it }
         val found = app.packageManager
             .queryIntentServices(Intent(android.speech.RecognitionService.SERVICE_INTERFACE), 0)
             .map { it.serviceInfo }
@@ -31,7 +34,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         val best = found.firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }
             ?: found.firstOrNull { it.packageName.startsWith("com.google.") }
             ?: found.firstOrNull()
-        return best?.let { android.content.ComponentName(it.packageName, it.name) }
+        return best?.let { android.content.ComponentName(it.packageName, it.name) }.also { other = it }
     }
 
 
@@ -92,7 +95,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         val sec = if (seconds > 0) seconds else prefs.listenSeconds.coerceIn(1, 30)
         waitSec = sec
         deadline = if (wake) Long.MAX_VALUE else System.currentTimeMillis() + sec * 1000L
-        begin()
+        main.postDelayed({ begin() }, 120L)
     }
 
     /** Остановить по просьбе пользователя и сообщить об этом. */

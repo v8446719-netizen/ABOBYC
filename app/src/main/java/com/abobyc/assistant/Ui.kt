@@ -757,8 +757,25 @@ fun Context.choiceDialog(title: String, options: List<String>, current: Int, onP
 // ---------- текст ответов ----------
 
 /** Лёгкая разметка ответов ИИ: **жирный**, списки через «•». */
+/** Формулы LaTeX → обычные символы. Блоки кода не трогаем. */
+fun plainMath(x: String): String {
+    if (x.contains("```") || !(x.contains("\\(") || x.contains("\\[") || x.contains("\\frac") || x.contains("\\sqrt"))) return x
+    var s = x.replace("\\[", "").replace("\\]", "").replace("\\(", "").replace("\\)", "").replace("$$", "")
+    val frac = Regex("\\\\[dt]?frac\\{([^{}]*)\\}\\{([^{}]*)\\}")
+    val root = Regex("\\\\sqrt\\{([^{}]*)\\}")
+    fun wrap(v: String) = if (v.any { it in "+- " }) "($v)" else v
+    repeat(4) {
+        s = root.replace(s) { "√" + wrap(it.groupValues[1]) }
+        s = frac.replace(s) { wrap(it.groupValues[1]) + "/" + wrap(it.groupValues[2]) }
+    }
+    for ((a, b) in listOf("\\cdot" to "·", "\\times" to "×", "\\pm" to "±", "\\leq" to "≤", "\\geq" to "≥", "\\neq" to "≠",
+        "\\approx" to "≈", "\\angle" to "∠", "\\triangle" to "△", "\\circ" to "°", "\\pi" to "π", "\\perp" to "⊥", "\\parallel" to "∥",
+        "\\left" to "", "\\right" to "", "^°" to "°", "^{2}" to "²", "^2" to "²", "^{3}" to "³", "^3" to "³", "\\," to " ")) s = s.replace(a, b)
+    return s.replace(Regex("\\\\text\\{([^{}]*)\\}"), "$1").replace(Regex("\n{3,}"), "\n\n").trim()
+}
+
 fun md(s0: String): CharSequence {
-    val s = s0.replace(Regex("(?m)^#+\\s*"), "").replace(Regex("(?m)^[-*]\\s+"), "• ")
+    val s = plainMath(s0).replace(Regex("(?m)^#+\\s*"), "").replace(Regex("(?m)^[-*]\\s+"), "• ")
     val sb = SpannableStringBuilder()
     var i = 0
     while (i < s.length) {

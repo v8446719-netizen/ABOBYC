@@ -140,12 +140,14 @@ class MainActivity : Activity() {
             }, 200L)
         }
         if (i.getBooleanExtra("listen", false) || isAssist(i)) {
+            if (i.getBooleanExtra("listen", false)) i.putExtra("wantMic", true) else i.removeExtra("wantMic")
             i.action = null
             i.removeExtra("listen")
             i.action = null
+            val mic = i.getBooleanExtra("wantMic", false)
             ui.postDelayed({
                 openChat()
-                Dialogue.listen()
+                if (mic) Dialogue.listen()
             }, 400L)
         }
     }
@@ -564,10 +566,47 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 79) {
+            val u = photoUri ?: return
+            photoUri = null
+            if (resultCode != RESULT_OK) {
+                contentResolver.delete(u, null, null)
+                return
+            }
+            val ask = photoAsk
+            Thread {
+                val r = Attach.read(this, u)
+                runOnUiThread {
+                    val item = r.first
+                    val pic = item?.b64
+                    if (item != null && ask == Scanner.ASK && pic != null) Dialogue.scanPhoto(item.path, pic)
+                    else if (item != null) Dialogue.submitAttach(ask, item, "solve") else toast(r.second ?: "Не получилось прочитать")
+                }
+            }.start()
+        }
         if (requestCode == 77 || requestCode == 78) {
             val cb = pendingPick
             pendingPick = null
             cb?.invoke(if (resultCode == RESULT_OK) data?.data else null)
+        }
+    }
+
+    private var photoUri: Uri? = null
+    private var photoAsk = ""
+
+    /** Камера → снимок сразу уходит на решение или проверку. */
+    private fun takePhoto(ask: String) {
+        photoAsk = ask
+        try {
+            val v = android.content.ContentValues()
+            v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "abobyc_" + System.currentTimeMillis() + ".jpg")
+            v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            photoUri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)
+            val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+            i.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, photoUri)
+            startActivityForResult(i, 79)
+        } catch (e: Exception) {
+            toast("Не получилось открыть камеру")
         }
     }
 
@@ -752,7 +791,23 @@ class MainActivity : Activity() {
             })
         }
         row.addView(actionIcon("more", false) { moreMenu(m) })
-        return row
+        if (m.role == "u" || Dialogue.messages.lastOrNull() !== m || plain.length < 40 || plain.startsWith("✓") || plain.startsWith("⚠")) return row
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.addView(row)
+        val chips = LinearLayout(this)
+        for ((title, instruction) in Study.follow) {
+            val chip = tv(title, 12f, C.TEXT, true)
+            chip.setPadding(dp(12), dp(6), dp(12), dp(6))
+            chip.background = bg(C.TILE, dp(16), 1, C.LINE)
+            chip.setOnClickListener { Dialogue.followUp(title, instruction) }
+            chip.press()
+            val cl = LinearLayout.LayoutParams(WRAP, WRAP)
+            cl.rightMargin = dp(6)
+            chips.addView(chip, cl)
+        }
+        box.addView(chips)
+        return box
     }
 
     /** Меню «ещё» под сообщением. */
@@ -880,10 +935,11 @@ class MainActivity : Activity() {
 
         var lastIcon = ""
         fun setAction() {
-            actionHolder.removeAllViews()
             val has = input.text.toString().isNotBlank() || attach != null
             val busy = Dialogue.state != Dialogue.State.IDLE
             val icon = if (has) "send" else if (busy) "stop" else "wave"
+            if (icon == lastIcon && actionHolder.childCount > 0) return
+            actionHolder.removeAllViews()
             val b = circleBtn(icon, 42, true) {
                 if (has) {
                     val t = input.text.toString().trim()
@@ -1002,6 +1058,36 @@ class MainActivity : Activity() {
                                 renderAttach()
                             }
                         }
+                    }
+                ))
+                box.addView(twoRow(
+                    attachBtn("image", "Фото задачи") {
+                        dismiss()
+                        takePhoto(Study.SOLVE)
+                    },
+                    attachBtn("check", "Проверить решение") {
+                        dismiss()
+                        takePhoto(Study.CHECK)
+                    }
+                ))
+                box.addView(twoRow(
+                    attachBtn("image", "Фото расписания") {
+                        dismiss()
+                        takePhoto(Study.SCHEDULE)
+                    },
+                    attachBtn("check", "Расписание на завтра") {
+                        dismiss()
+                        Dialogue.submit("расписание на завтра", false)
+                    }
+                ))
+                box.addView(twoRow(
+                    attachBtn("image", "Сканер QR и текста") {
+                        dismiss()
+                        takePhoto(Scanner.ASK)
+                    },
+                    attachBtn("sparkle", "Мини-игры") {
+                        dismiss()
+                        Dialogue.submit("во что поиграть", false)
                     }
                 ))
                 val l2 = tv("Создать", 12f, C.SUB, true)

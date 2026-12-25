@@ -64,6 +64,21 @@ object LocalLlm {
         return m.gb + " · " + m.need
     }
 
+    /** Идущая загрузка: сколько байт получено и ждёт ли она сеть. null — не качается. */
+    fun progress(m: Model): Pair<Long, Boolean>? {
+        val id = downloadId(m)
+        if (id < 0 || has(m)) return null
+        manager()?.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+            if (c.moveToFirst()) {
+                val st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                if (st == DownloadManager.STATUS_FAILED || st == DownloadManager.STATUS_SUCCESSFUL) return null
+                val got = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                return Pair(got, st != DownloadManager.STATUS_RUNNING)
+            }
+        }
+        return null
+    }
+
     fun busy(m: Model): Boolean = status(m).startsWith("Скачивается")
 
     fun download(m: Model) {
@@ -74,7 +89,7 @@ object LocalLlm {
         file(m)?.delete()
         val r = DownloadManager.Request(Uri.parse(m.url))
             .setTitle("ABOBYC: " + m.title)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
             .setAllowedOverMetered(true)
             .setDestinationInExternalFilesDir(ctx, null, m.file)
         store()?.edit()?.putLong("id_" + m.id, dm.enqueue(r))?.apply()

@@ -177,7 +177,7 @@ object Parser {
 
     private fun stripWake(s: String): String {
         var t = s.replace(
-            Regex("^(?:эй\\s+|привет\\s+|слушай\\s+|ну\\s+)?(?:кортекс|абобыч|абобич|абобик|абобус|абобас|(?:джарвис|jarvis|мику|miku|астра|astra|юки|yuki)(?![а-яa-z]))[,.!\\s]*", I), ""
+            Regex("^(?:эй\\s+|привет\\s+|слушай\\s+|ну\\s+)?(?:кортекс|абобыч|абобич|абобик|абобус|абобас|(?:хана|hana|рин|rin|кай|kai)(?![а-яa-z]))[,.!\\s]*", I), ""
         )
         t = t.replace(Regex("\\s*пожалуйста\\s*", I), " ")
         return t.trim().ifEmpty { s.trim() }
@@ -324,7 +324,7 @@ object Parser {
 
         // Напоминание
         if (l.contains("напомни")) {
-            val l2 = wordsToDigits(l)
+            val l2 = wordsToDigits(l).replace(Regex("через\\s+(часов|часа|час|минут|минуты|секунд)\\s+(\\d+)"), "через $2 $1")
             var delay: Int? = null
             if (l2.contains("через")) delay = parseDurationSec(l2)
             if (delay == null) {
@@ -341,7 +341,7 @@ object Parser {
             )
             what = what.replace(Regex("завтра|сегодня"), " ")
             what = what.replace(Regex("\\s+"), " ").trim()
-            what = what.replace(Regex("^(?:(?:о том )?что|чтобы|о|об|про|мне|то)\\s+"), "").trim()
+            what = what.replace(Regex("^(?:что бы|чтобы|чтоб|(?:о том )?что|о|об|про|мне|то)\\s+"), "").trim()
             if (what.isEmpty()) what = "Напоминание"
             return Act("REMIND", arg = what, n = delay ?: -1)
         }

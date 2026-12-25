@@ -372,8 +372,6 @@ object Agent {
         var img: String? = null
         val lock = Object()
         var done = false
-        IslandService.inst?.hideForShot(true)
-        Thread.sleep(160)
         acc.screenshot { b ->
             img = b
             synchronized(lock) {
@@ -384,7 +382,6 @@ object Agent {
         synchronized(lock) {
             if (!done) lock.wait(3500)
         }
-        IslandService.inst?.hideForShot(false)
         return img
     }
 
@@ -504,12 +501,14 @@ object ScreenHelp {
     private val cmd = Regex(
         "(?:что|чего) (?:у меня )?(?:там )?(?:сейчас )?на экране|что (?:ты )?видишь|посмотри (?:на )?экран|прочитай (?:с )?экран|" +
             "(?:реши|решай|сделай|выполни|объясни|проверь|переведи|пересскажи|перескажи|прочитай)\\s.*(?:на экране|с экрана|это задани|эту задач)|" +
+            "на экране.{0,20}ответ|ответ.{0,20}на экране|как(?:ой|ие) (?:тут |здесь )?ответ|" +
+            "(?:реши|решай|решить) (?:(?:все|эту|эти|мне|это) )*(?:задач|пример|уравнени|тест|вопрос)|" +
             "(?:дай|скажи|напиши|покажи) (?:мне )?ответ|(?:реши|решить) (?:эту |мне )?(?:задач|пример|уравнени)|" +
             "подсказк|помоги (?:мне )?(?:с )?(?:задани|задач|решить)|что (?:это )?(?:тут )?написано",
         RegexOption.IGNORE_CASE
     )
 
-    fun matches(text: String): Boolean = cmd.containsMatchIn(text)
+    fun matches(text: String): Boolean = cmd.containsMatchIn(text) || Study.isRemind(text)
 
     /** Вызывать из фонового потока; done — вызвать с итогом. */
     fun run(ctx: Context, prefs: Prefs, text: String, say: (String) -> Unit): String {
@@ -529,12 +528,10 @@ object ScreenHelp {
             if (lv != null && System.currentTimeMillis() - lv.at < 120000L) tx = lv.labels.joinToString("\n")
         }
         var img: String? = null
-        val visual = Regex("картин|фото|рисун|изображ|график|схем|видишь|выглядит|цвет", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val visual = Regex("ответ|реш|задач|тест|пример|уравнен|картин|фото|рисун|изображ|график|схем|видишь|выглядит|цвет", RegexOption.IGNORE_CASE).containsMatchIn(text)
         if (prefs.shareScreen && Build.VERSION.SDK_INT >= 30 && (tx.length < 80 || visual)) {
             val lock = Object()
             var done = false
-            IslandService.inst?.hideForShot(true)
-            Thread.sleep(160)
             s.screenshot { b ->
                 img = b
                 synchronized(lock) {
@@ -545,11 +542,12 @@ object ScreenHelp {
             synchronized(lock) {
                 if (!done) lock.wait(3500)
             }
-            IslandService.inst?.hideForShot(false)
         }
         if (tx.isBlank() && img == null) {
             return "Не вижу ни текста, ни картинки на экране. Откройте задание и повторите (для картинок нужен Android 11+ и включённый «Показывать экран ИИ»)."
         }
+        Study.lastImage = img
+        if (Study.isRemind(text)) return Study.makeReminder(ctx, prefs, text, tx, img)
         var out = ""
         val lk = Object()
         var got = false

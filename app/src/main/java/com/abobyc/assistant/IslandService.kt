@@ -126,6 +126,7 @@ class IslandService : Service(), Dialogue.Listener {
     private var startY = 0
     private var moved = false
     private var longFired = false
+    private var swiped = false
     private val longRun = Runnable {
         if (!moved) {
             longFired = true
@@ -203,7 +204,7 @@ class IslandService : Service(), Dialogue.Listener {
             evaluate()
             // при выключенном экране проверяем реже, чтобы беречь батарею
             val on = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
-            h.postDelayed(this, if (on) 300L else 2000L)
+            h.postDelayed(this, if (on) 1200L else 5000L)
         }
     }
 
@@ -218,6 +219,54 @@ class IslandService : Service(), Dialogue.Listener {
         }
     }
     private var watching = false
+
+    private var charge: ChargeView? = null
+    private var chargeWm: WindowManager? = null
+
+    private val powerWatch = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            h.postDelayed({ showCharge() }, 400L)
+        }
+    }
+
+    private fun hideCharge() {
+        val v = charge ?: return
+        charge = null
+        v.stop()
+        try {
+            chargeWm?.removeView(v)
+        } catch (e: Exception) {
+        }
+    }
+
+    /** Отдельное окно поверх экрана: сам островок не трогаем. */
+    private fun showCharge() {
+        // в играх и видео не мешаем
+        if (!IslandRules.appVisible && !IslandRules.visible(this, prefs, true)) return
+        hideCharge()
+        val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+        val percent = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+        val a11y = AbobycAccess.inst
+        val target = (if (a11y != null) a11y.getSystemService(Context.WINDOW_SERVICE) as? WindowManager else wm) ?: return
+        val type = if (a11y != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        val params = WindowManager.LayoutParams(
+            px(250f), px(46f), type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        params.y = statusHeight() + px(4f)
+        val v = ChargeView(this, percent)
+        try {
+            target.addView(v, params)
+        } catch (e: Exception) {
+            return
+        }
+        charge = v
+        chargeWm = target
+        v.play { hideCharge() }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -257,6 +306,9 @@ class IslandService : Service(), Dialogue.Listener {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenWatch, screenEvents, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(screenWatch, screenEvents)
         watching = true
+        val power = android.content.IntentFilter(Intent.ACTION_POWER_CONNECTED)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerWatch, power, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(powerWatch, power)
         Dialogue.add(this)
         Dialogue.setWake(prefs.wake)
         h.post(tick)
@@ -270,7 +322,11 @@ class IslandService : Service(), Dialogue.Listener {
     override fun onDestroy() {
         running = false
         inst = null
-        if (watching) unregisterReceiver(screenWatch)
+        if (watching) {
+            unregisterReceiver(screenWatch)
+            unregisterReceiver(powerWatch)
+        }
+        hideCharge()
         watching = false
         Dialogue.remove(this)
         Dialogue.setWake(false)
@@ -280,11 +336,6 @@ class IslandService : Service(), Dialogue.Listener {
     }
 
     private var addedWm: WindowManager? = null
-
-    /** Прячет островок на время снимка экрана, чтобы ИИ не принял его за часть экрана. */
-    fun hideForShot(hide: Boolean) {
-        h.post { root?.alpha = if (hide) 0f else 1f }
-    }
 
     private fun removeView() {
         hideMenu()
@@ -444,7 +495,8 @@ class IslandService : Service(), Dialogue.Listener {
             place()
             val active = Dialogue.state != Dialogue.State.IDLE || card?.visibility == View.VISIBLE
             val show = IslandRules.visible(this, prefs, active)
-            r.visibility = if (show) View.VISIBLE else View.GONE
+            val v = if (show) View.VISIBLE else View.GONE
+            if (r.visibility != v) r.visibility = v
         }
     }
 
@@ -583,7 +635,7 @@ class IslandService : Service(), Dialogue.Listener {
         } catch (e: Exception) {
             Toast.makeText(this, "Островок: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
         }
-        w.start()
+        if (Dialogue.state != Dialogue.State.IDLE) w.start()
         refreshLabel()
     }
 
@@ -626,11 +678,17 @@ class IslandService : Service(), Dialogue.Listener {
                 startY = params.y
                 moved = false
                 longFired = false
+                swiped = false
                 h.postDelayed(longRun, 700L)
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = e.rawX - downX
                 val dy = e.rawY - downY
+                val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+                if (abs(dx) > slop || abs(dy) > slop) {
+                    swiped = true
+                    h.removeCallbacks(longRun)
+                }
                 if (!prefs.islandPinned && cam == null && (abs(dx) > 14f || abs(dy) > 14f)) {
                     moved = true
                     h.removeCallbacks(longRun)
@@ -654,7 +712,7 @@ class IslandService : Service(), Dialogue.Listener {
                     prefs.islandX = params.x
                     prefs.islandY = params.y
                     refreshLabel()
-                } else if (!longFired && e.actionMasked == MotionEvent.ACTION_UP) {
+                } else if (!longFired && !swiped && e.actionMasked == MotionEvent.ACTION_UP && e.eventTime - e.downTime in 40L..600L) {
                     card?.visibility = View.GONE
                     Dialogue.toggleListen()
                 }
@@ -667,6 +725,9 @@ class IslandService : Service(), Dialogue.Listener {
 
     override fun onState(s: Dialogue.State) {
         refreshLabel()
+        if (s == Dialogue.State.IDLE) wave?.stop() else wave?.start()
+        // прошлый ответ не должен закрывать экран, когда идёт новый вопрос
+        if (s == Dialogue.State.THINK) card?.visibility = View.GONE
         wave?.level(if (s == Dialogue.State.LISTEN) -2f else if (s == Dialogue.State.IDLE) -30f else -12f)
         evaluate()
     }

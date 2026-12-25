@@ -32,30 +32,13 @@ jobs:
         run: |
           B=https://github.com/k2-fsa/sherpa-onnx/releases/download
           mkdir -p app/libs app/src/main/assets
-          curl -fL -o app/libs/sherpa-onnx.aar $B/v1.12.10/sherpa-onnx-1.12.10.aar
-          # Две полные модели (без сжатия, речь чище): на них построены все четыре голоса
-          for m in irina dmitri; do
-            curl -fL $B/tts-models/vits-piper-ru_RU-$m-medium.tar.bz2 | tar xj -C app/src/main/assets
-            mv app/src/main/assets/vits-piper-ru_RU-$m-medium app/src/main/assets/voice-$m
-          done
-          # Английский режим: те же русские голоса, но текст разбирается по правилам английского
-          pip install --break-system-packages onnx
-          cat > en_voice.py <<'PY'
-          import onnx
-          for m in ("irina", "dmitri"):
-              d = f"app/src/main/assets/voice-{m}"
-              model = onnx.load(f"{d}/ru_RU-{m}-medium.onnx")
-              meta = {p.key: p for p in model.metadata_props}
-              assert "voice" in meta, "в модели нет поля voice"
-              meta["voice"].value = "en-us"
-              onnx.save(model, f"{d}/en.onnx")
-          PY
-          python3 en_voice.py
-          # Данные произношения одинаковые: оставляем одну копию и только русский и английский словари
-          rm -rf app/src/main/assets/espeak-ng-data
-          mv app/src/main/assets/voice-irina/espeak-ng-data app/src/main/assets/espeak-ng-data
-          rm -rf app/src/main/assets/voice-dmitri/espeak-ng-data
-          find app/src/main/assets/espeak-ng-data -maxdepth 1 -name '*_dict' ! -name ru_dict ! -name en_dict -delete
+          curl -fL -o app/libs/sherpa-onnx.aar $B/v1.13.5/sherpa-onnx-1.13.5.aar
+          # Supertonic 3: одна модель с разными дикторами, русский и английский
+          M=sherpa-onnx-supertonic-3-tts-int8-2026-05-11
+          curl -fL $B/tts-models/$M.tar.bz2 | tar xj -C app/src/main/assets
+          rm -rf app/src/main/assets/voice-supertonic
+          mv app/src/main/assets/$M app/src/main/assets/voice-supertonic
+          rm -rf app/src/main/assets/voice-supertonic/test_wavs
       - name: Build release APK
         run: gradle assembleRelease -Pandroid.useAndroidX=true
 

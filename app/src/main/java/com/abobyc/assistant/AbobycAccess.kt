@@ -187,7 +187,7 @@ class AbobycAccess : AccessibilityService() {
             val pk = e.packageName?.toString() ?: ""
             if (pk.isNotEmpty() && pk != packageName && !pk.contains("systemui") && !pk.contains("inputmethod")) {
                 liveHandler.removeCallbacks(liveRun)
-                liveHandler.postDelayed(liveRun, 300L)
+                liveHandler.postDelayed(liveRun, 1500L)
             }
         }
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -524,13 +524,18 @@ class AbobycAccess : AccessibilityService() {
 
     /** Снимок экрана в JPEG/Base64 (Android 11+). Колбэк в главном потоке; null — не удалось. */
     @TargetApi(30)
-    fun screenshot(cb: (String?) -> Unit) {
+    fun screenshot(cb: (String?) -> Unit) = shot(true, cb)
+
+    /** onlyWindow: снимается только окно приложения, поэтому островок в кадр не попадает (Android 14+). */
+    @TargetApi(30)
+    private fun shot(onlyWindow: Boolean, cb: (String?) -> Unit) {
         if (Build.VERSION.SDK_INT < 30) {
             cb(null)
             return
         }
         try {
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            val win = if (onlyWindow && Build.VERSION.SDK_INT >= 34) rootInActiveWindow?.windowId else null
+            val result = object : TakeScreenshotCallback {
                 override fun onSuccess(result: ScreenshotResult) {
                     var out: String? = null
                     try {
@@ -539,10 +544,17 @@ class AbobycAccess : AccessibilityService() {
                         val soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
                         hb.close()
                         if (soft != null) {
-                            val k = 1100f / maxOf(soft.width, soft.height)
-                            val bm = if (k < 1f) Bitmap.createScaledBitmap(soft, (soft.width * k).toInt(), (soft.height * k).toInt(), true) else soft
+                            val k = 1600f / maxOf(soft.width, soft.height)
+                            val scaled = if (k < 1f) Bitmap.createScaledBitmap(soft, (soft.width * k).toInt(), (soft.height * k).toInt(), true) else soft
+                            val bm = scaled.copy(Bitmap.Config.ARGB_8888, true)
+                            if (win == null) {
+                                // на старых Android закрашиваем строку состояния, где сидит островок
+                                val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+                                val top = if (id > 0) resources.getDimensionPixelSize(id) * minOf(1f, k) else 0f
+                                android.graphics.Canvas(bm).drawRect(0f, 0f, bm.width.toFloat(), top, android.graphics.Paint())
+                            }
                             val bos = ByteArrayOutputStream()
-                            bm.compress(Bitmap.CompressFormat.JPEG, 72, bos)
+                            bm.compress(Bitmap.CompressFormat.JPEG, 85, bos)
                             out = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
                         }
                     } catch (e: Throwable) {
@@ -553,9 +565,11 @@ class AbobycAccess : AccessibilityService() {
 
                 override fun onFailure(errorCode: Int) {
                     Log.add("снимок: ошибка $errorCode")
-                    cb(null)
+                    if (win != null) main.postDelayed({ shot(false, cb) }, 400L) else cb(null)
                 }
-            })
+            }
+            if (win != null && Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(win, mainExecutor, result)
+            else takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, result)
         } catch (e: Throwable) {
             cb(null)
         }

@@ -108,6 +108,12 @@
             android:exported="false" />
 
         <activity
+            android:name=".CropActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Abobyc" />
+
+        <activity
             android:name=".AssistActivity"
             android:excludeFromRecents="true"
             android:exported="true"

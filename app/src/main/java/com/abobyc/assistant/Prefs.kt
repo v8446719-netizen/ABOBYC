@@ -33,7 +33,7 @@ class Prefs(ctx: Context) {
     init {
         L.en = int("app_lang", 0) == 1
         LocalLlm.app = ctx.applicationContext
-        Persona.key = sp.getString("voice_key", null) ?: "jarvis"
+        Persona.key = voiceKey
     }
 
     // ---------- профиль ----------
@@ -157,8 +157,8 @@ class Prefs(ctx: Context) {
         set(v) = putB("mute_beeps", v)
 
     var continueVoice: Boolean
-        get() = bool("continue_voice", true)
-        set(v) = putB("continue_voice", v)
+        get() = bool("continue_voice_v2", false)
+        set(v) = putB("continue_voice_v2", v)
 
     /** Озвучивать ответы и на текстовые вопросы (иначе только на голосовые). */
     var speakAlways: Boolean
@@ -184,12 +184,12 @@ class Prefs(ctx: Context) {
         get() = bool("speak", true)
         set(v) = putB("speak", v)
 
-    /** Идентификатор голоса: jarvis, miku, astra, yuki или sys:<имя>. */
+    /** Идентификатор голоса: hana, rin, kai или sys:<имя>. */
     var voiceKey: String
         get() {
-            val k = sp.getString("voice_key", null) ?: return "jarvis"
-            // Голос из старой версии, которого больше нет, заменяется на Джарвиса
-            return if (k.startsWith("sys:") || Neural.byKey(k) != null) k else "jarvis"
+            val k = sp.getString("voice_key", null) ?: return "hana"
+            // Голос из старой версии, которого больше нет, заменяется на Хану
+            return if (k.startsWith("sys:") || Neural.byKey(k) != null) k else "hana"
         }
         set(v) {
             putS("voice_key", v)
@@ -469,8 +469,20 @@ class Prefs(ctx: Context) {
         get() = int("chat_size", 0)
         set(v) = putI("chat_size", v)
 
-    fun memory(): MutableList<String> = readList("memory")
-    fun saveMemory(l: List<String>) = writeList("memory", l)
+    fun memory(): MutableList<String> = uniqueFacts(readList("memory"))
+    fun saveMemory(l: List<String>) = writeList("memory", uniqueFacts(l))
+
+    /** «я живу в Жигулевск» и «Живет в Жигулёвске» — один факт: остаётся более новый. */
+    private fun uniqueFacts(l: List<String>): MutableList<String> {
+        val out = LinkedHashMap<String, String>()
+        for (fact in l) {
+            val key = fact.lowercase().replace('ё', 'е').split(Regex("[^\\p{L}\\p{N}]+"))
+                .filter { it.isNotEmpty() && it != "я" }
+                .joinToString(" ") { if (it.any { c -> c.isDigit() }) it else it.take(if (it.length <= 5) 3 else 6) }
+            out[key] = fact
+        }
+        return out.values.toMutableList()
+    }
 
     /** Псевдонимы контактов: «подруга» -> имя в телефонной книге. */
     fun aliases(): MutableMap<String, String> {

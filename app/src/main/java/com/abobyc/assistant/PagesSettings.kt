@@ -258,9 +258,8 @@ fun Pages.recognitionPage(): View {
 // ---------- Голос ----------
 
 fun Pages.voicePage(): View {
-    // оба голоса грузим заранее: выбранный заговорит сразу
-    Neural.warm(a, "jarvis")
-    Neural.warm(a, "miku")
+    // модель грузим заранее: выбранный голос заговорит сразу
+    Neural.warm(a)
     val col = vbox()
     col.addView(group(
         toggleRow("volume", "Озвучивать ответы", null, prefs.speak) { prefs.speak = it },
@@ -289,7 +288,7 @@ fun Pages.voicePage(): View {
         Speaker.say("Сегодня хороший день. Температура плюс двадцать градусов, заряд батареи восемьдесят процентов.")
     }))
     col.addView(hintText(
-        "Нейроголоса работают без интернета и встроены в приложение. Голоса Джарвис, Мику, Астра и Пятница — это стилизации, а не голоса оригинальных персонажей."
+        "Нейроголоса работают без интернета и встроены в приложение. Хана, Рин и Кай — голоса в аниме-образе, а не голоса персонажей из конкретных аниме."
     ))
     return col
 }
@@ -347,6 +346,7 @@ fun Pages.aiPage(): View {
     col.addView(hintText("Картинки: ключи Gemini, SiliconFlow, OpenRouter, NVIDIA, Z.ai и Hugging Face пробуются первыми. NVIDIA и Z.ai только рисуют, фото не меняют. Если на аккаунте есть платный баланс, за картинки могут списать деньги."))
 
     col.addView(sectionLabel("Локальный ИИ на телефоне"))
+    for (m in LocalLlm.models) if (LocalLlm.progress(m) != null) col.addView(downloadBar(m))
     col.addView(group(
         *LocalLlm.models.map { m ->
             menuRow("brain", m.title, LocalLlm.status(m)) {
@@ -416,6 +416,44 @@ fun Pages.aiPage(): View {
         menuRow("play", "Проверить ответ ИИ", "Покажет время ответа") { aiTest() }
     ))
     return col
+}
+
+/** Живая полоса загрузки модели: проценты и мегабайты, обновляется сама. */
+private fun Pages.downloadBar(m: LocalLlm.Model): View {
+    val box = android.widget.LinearLayout(a)
+    box.orientation = android.widget.LinearLayout.VERTICAL
+    box.setPadding(a.dp(16), a.dp(10), a.dp(16), a.dp(10))
+    val label = a.tv(m.title, 14f, C.TEXT, true)
+    val bar = android.widget.ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal)
+    bar.max = 1000
+    bar.progressTintList = android.content.res.ColorStateList.valueOf(C.ACC1)
+    box.addView(label)
+    box.addView(bar, android.widget.LinearLayout.LayoutParams(MATCH, a.dp(14)))
+    val tick = object : Runnable {
+        override fun run() {
+            val p = LocalLlm.progress(m)
+            if (p == null) {
+                // скачалась или оборвалась: перерисовываем страницу, там будет статус модели
+                if (box.isAttachedToWindow) a.refreshTop()
+                return
+            }
+            val part = (p.first * 1000 / m.size).toInt().coerceIn(0, 1000)
+            bar.progress = part
+            label.text = m.title + ": " + part / 10 + "% · " + p.first / 1000000 + " из " + m.size / 1000000 + " МБ" +
+                (if (p.second) " · ждёт сеть" else "")
+            box.postDelayed(this, 700L)
+        }
+    }
+    box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            box.post(tick)
+        }
+
+        override fun onViewDetachedFromWindow(v: View) {
+            box.removeCallbacks(tick)
+        }
+    })
+    return box
 }
 
 fun Pages.keyDialog(p: Provider) {

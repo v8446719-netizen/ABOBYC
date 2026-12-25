@@ -27,12 +27,12 @@ private fun Pages.applyPower(m: Int) {
         1 -> {
             prefs.islandMode = 1
             prefs.wake = false
-            prefs.continueVoice = true
+            prefs.continueVoice = false
         }
         else -> {
             prefs.islandMode = 0
             prefs.wake = true
-            prefs.continueVoice = true
+            prefs.continueVoice = false
         }
     }
     IslandService.inst?.evaluate()
@@ -268,7 +268,7 @@ fun Pages.settingsPage(): View {
         Triple("Ждать команду", "время секунды тишина таймер", "mic"),
         Triple("Пауза до конца фразы", "обрывает перебивает тишина", "mic"),
         Triple("Шумоподавление", "шум фон микрофон умный слух", "wave"),
-        Triple("Слова вызова", "имя обращение абобус джарвис", "pencil")
+        Triple("Слова вызова", "имя обращение абобус хана рин кай", "pencil")
     ).map { t ->
         SItem("Распознавание", t.first, "Открыть «Распознавание речи»", t.second) { pre ->
             menuRow(t.third, pre + t.first, "Распознавание речи") { a.push("Распознавание речи") { recognitionPage() } }
@@ -305,7 +305,7 @@ fun Pages.settingsPage(): View {
         val hits = items.filter { st ->
             val more = when (st.title) {
                 "Оформление островка" -> "размер цвет форма прозрачность скругление свечение положение закрепить перетащить компактный камера вырез центр"
-                "Голос и озвучка" -> "джарвис мику астра юки скорость высота тон имя"
+                "Голос и озвучка" -> "хана рин кай google аниме скорость высота тон имя"
                 "Оформление" -> "тема цвет акцент фон прозрачность карточек"
                 else -> ""
             }

@@ -35,9 +35,9 @@ class AssistActivity : Activity(), Dialogue.Listener {
         @Volatile
         var cur: AssistActivity? = null
 
-        /** Вопрос и текст экрана, снятый, пока шторка была убрана. */
+        /** Вопрос, текст и снимок экрана, снятые, пока шторка была убрана. */
         @Volatile
-        private var screenJob: Pair<String, String>? = null
+        private var screenJob: Triple<String, String, String?>? = null
     }
 
     private lateinit var msgs: LinearLayout
@@ -65,7 +65,7 @@ class AssistActivity : Activity(), Dialogue.Listener {
         Dialogue.add(this)
         render()
         onState(Dialogue.state)
-        if (!runScreenJob() && savedInstanceState == null) listen()
+        runScreenJob()
     }
 
     private fun build() {
@@ -78,10 +78,10 @@ class AssistActivity : Activity(), Dialogue.Listener {
         sheet.isClickable = true
         val back = GradientDrawable()
         back.setColor(C.alpha(C.CARD, 248))
-        val r = dp(30).toFloat()
+        val r = dp(22).toFloat()
         back.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         sheet.background = back
-        sheet.setPadding(dp(14), dp(10), dp(14), dp(14))
+        sheet.setPadding(dp(10), dp(6), dp(10), dp(8))
 
         // живая цветная полоска сверху
         val glow = View(this)
@@ -92,18 +92,18 @@ class AssistActivity : Activity(), Dialogue.Listener {
 
         val head = LinearLayout(this)
         head.gravity = Gravity.CENTER_VERTICAL
-        head.setPadding(0, dp(8), 0, dp(6))
-        head.addView(tv(Persona.name, 18f, C.TEXT, true), LinearLayout.LayoutParams(0, WRAP, 1f))
-        head.addView(circleBtn("chat", 38, false) { openApp() })
-        val x = circleBtn("close", 38, false) { close() }
-        val xl = LinearLayout.LayoutParams(dp(38), dp(38))
+        head.setPadding(0, dp(2), 0, dp(2))
+        head.addView(tv(Persona.name, 15f, C.TEXT, true), LinearLayout.LayoutParams(0, WRAP, 1f))
+        head.addView(circleBtn("chat", 30, false) { openApp() })
+        val x = circleBtn("close", 30, false) { close() }
+        val xl = LinearLayout.LayoutParams(dp(30), dp(30))
         xl.leftMargin = dp(8)
         head.addView(x, xl)
         sheet.addView(head)
 
         msgs = LinearLayout(this)
         msgs.orientation = LinearLayout.VERTICAL
-        val maxH = (resources.displayMetrics.heightPixels * 0.38f).toInt()
+        val maxH = (resources.displayMetrics.heightPixels * 0.18f).toInt()
         scroll = object : ScrollView(this) {
             override fun onMeasure(w: Int, h: Int) {
                 super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
@@ -112,9 +112,9 @@ class AssistActivity : Activity(), Dialogue.Listener {
         scroll.addView(msgs)
         sheet.addView(scroll, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        status = tv("", 13f, C.SUB)
+        status = tv("", 11f, C.SUB)
         status.gravity = Gravity.CENTER
-        status.setPadding(0, dp(6), 0, dp(6))
+        status.setPadding(0, dp(2), 0, dp(2))
         sheet.addView(status, LinearLayout.LayoutParams(MATCH, WRAP))
 
         val quick = LinearLayout(this)
@@ -125,18 +125,33 @@ class AssistActivity : Activity(), Dialogue.Listener {
             "Ответить" to "Предложи три коротких варианта ответа на последнее сообщение на экране."
         )
         for ((title, question) in asks) {
-            val chip = tv(title, 13f, C.TEXT, true)
-            chip.setPadding(dp(14), dp(8), dp(14), dp(8))
+            val chip = tv(title, 12f, C.TEXT, true)
+            chip.setPadding(dp(10), dp(4), dp(10), dp(4))
             chip.background = LiquidBg(dp(18).toFloat(), true)
             chip.setOnClickListener { askScreen(question) }
             chip.press()
             val cl = LinearLayout.LayoutParams(WRAP, WRAP)
             cl.leftMargin = dp(4)
             cl.rightMargin = dp(4)
-            cl.bottomMargin = dp(8)
+            cl.bottomMargin = dp(4)
             quick.addView(chip, cl)
         }
-        sheet.addView(quick)
+        for ((title, action) in listOf<Pair<String, () -> Unit>>("Выделить" to { cropScreen() }, "Напомнить вечером" to { askScreen("напомни об этом вечером") })) {
+            val chip = tv(title, 12f, C.TEXT, true)
+            chip.setPadding(dp(10), dp(4), dp(10), dp(4))
+            chip.background = LiquidBg(dp(18).toFloat(), true)
+            chip.setOnClickListener { action() }
+            chip.press()
+            val cl = LinearLayout.LayoutParams(WRAP, WRAP)
+            cl.leftMargin = dp(4)
+            cl.rightMargin = dp(4)
+            cl.bottomMargin = dp(4)
+            quick.addView(chip, cl)
+        }
+        val strip = android.widget.HorizontalScrollView(this)
+        strip.isHorizontalScrollBarEnabled = false
+        strip.addView(quick)
+        sheet.addView(strip)
 
         confirmRow = LinearLayout(this)
         confirmRow.gravity = Gravity.CENTER
@@ -147,25 +162,25 @@ class AssistActivity : Activity(), Dialogue.Listener {
 
         val bar = LinearLayout(this)
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.addView(circleBtn("plus", 46, false) { pick() })
+        bar.addView(circleBtn("plus", 36, false) { pick() })
         input = EditText(this)
         input.hint = L.tr("Сообщение")
         input.setTextColor(C.TEXT)
         input.setHintTextColor(C.SUB)
-        input.textSize = 15f
+        input.textSize = 14f
         input.maxLines = 3
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         input.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        input.background = bg(C.TILE, dp(23), 1, C.LINE)
-        input.setPadding(dp(16), dp(10), dp(16), dp(10))
+        input.background = bg(C.TILE, dp(18), 1, C.LINE)
+        input.setPadding(dp(12), dp(6), dp(12), dp(6))
         val il = LinearLayout.LayoutParams(0, WRAP, 1f)
         il.leftMargin = dp(8)
         il.rightMargin = dp(8)
         bar.addView(input, il)
-        val sendBtn = circleBtn("send", 46, false) { send() }
+        val sendBtn = circleBtn("send", 36, false) { send() }
         bar.addView(sendBtn)
-        mic = circleBtn("mic", 56, true) { if (hasMic()) Dialogue.toggleListen() else listen() }
-        val ml = LinearLayout.LayoutParams(dp(56), dp(56))
+        mic = circleBtn("mic", 40, true) { if (hasMic()) Dialogue.toggleListen() else listen() }
+        val ml = LinearLayout.LayoutParams(dp(40), dp(40))
         ml.leftMargin = dp(8)
         bar.addView(mic, ml)
         sheet.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP))
@@ -196,7 +211,7 @@ class AssistActivity : Activity(), Dialogue.Listener {
     }
 
     /** Убирает шторку, читает текст приложения под ней и возвращается с ответом. */
-    private fun askScreen(question: String) {
+    fun askScreen(question: String) {
         val acc = AbobycAccess.inst
         if (acc == null) {
             toast("Включите службу доступности ABOBYC")
@@ -204,14 +219,47 @@ class AssistActivity : Activity(), Dialogue.Listener {
         }
         if (Dialogue.state == Dialogue.State.LISTEN) Dialogue.stopAll()
         finish()
+        val prefs = Prefs(this)
         Thread {
             val end = System.currentTimeMillis() + 3000L
             while (acc.ownFront() && System.currentTimeMillis() < end) Thread.sleep(80)
             Thread.sleep(350)
             val text = acc.nodes(220).map { it.label.trim() }.filter { it.isNotEmpty() }.distinct()
                 .joinToString("\n").replace(Regex("\\d(?:[ -]?\\d){3,}"), "••••").take(8000)
-            screenJob = Pair(question, text)
+            var img: String? = null
+            val visual = text.length < 80 || Regex("ответ|реш|задач|тест|пример|уравнен|картин|фото|рисун|график|схем|видишь", RegexOption.IGNORE_CASE).containsMatchIn(question)
+            if (visual && prefs.shareScreen && android.os.Build.VERSION.SDK_INT >= 30) {
+                val latch = java.util.concurrent.CountDownLatch(1)
+                acc.screenshot { b ->
+                    img = b
+                    latch.countDown()
+                }
+                latch.await(3500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+            screenJob = Triple(question, text, img)
             acc.startActivity(Intent(acc, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.start()
+    }
+
+    /** Снимает экран под шторкой и открывает выделение пальцем. */
+    private fun cropScreen() {
+        val acc = AbobycAccess.inst
+        if (acc == null || android.os.Build.VERSION.SDK_INT < 30) {
+            toast(if (acc == null) "Включите службу доступности ABOBYC" else "Нужен Android 11 или новее")
+            return
+        }
+        finish()
+        Thread {
+            val end = System.currentTimeMillis() + 3000L
+            while (acc.ownFront() && System.currentTimeMillis() < end) Thread.sleep(80)
+            Thread.sleep(350)
+            acc.screenshot { b ->
+                if (b != null) {
+                    val f = java.io.File(acc.cacheDir, "crop.jpg")
+                    f.writeBytes(android.util.Base64.decode(b, android.util.Base64.DEFAULT))
+                    acc.startActivity(Intent(acc, CropActivity::class.java).putExtra("path", f.path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } else Toast.makeText(acc, "Не получилось сделать снимок", Toast.LENGTH_SHORT).show()
+            }
         }.start()
     }
 
@@ -219,8 +267,8 @@ class AssistActivity : Activity(), Dialogue.Listener {
     private fun runScreenJob(): Boolean {
         val job = screenJob ?: return false
         screenJob = null
-        if (job.second.isEmpty()) toast("Не получилось прочитать экран")
-        else Dialogue.submitAttach(job.first, Attach.Item("file", "Экран", null, null, job.second), "auto")
+        if (job.second.isEmpty() && job.third == null) toast("Не получилось прочитать экран")
+        else Dialogue.submitScreen(job.first, job.second, job.third)
         return true
     }
 
@@ -314,11 +362,11 @@ class AssistActivity : Activity(), Dialogue.Listener {
     private fun render() {
         msgs.removeAllViews()
         val maxW = (resources.displayMetrics.widthPixels * 0.78f).toInt()
-        val list = Dialogue.messages.takeLast(12)
+        val list = Dialogue.messages.takeLast(6)
         if (list.isEmpty()) {
-            val hello = tv(L.tr("Чем помочь?"), 22f, C.TEXT, true)
+            val hello = tv(L.tr("Чем помочь?"), 16f, C.TEXT, true)
             hello.gravity = Gravity.CENTER
-            hello.setPadding(0, dp(18), 0, dp(14))
+            hello.setPadding(0, dp(4), 0, dp(4))
             msgs.addView(hello, LinearLayout.LayoutParams(MATCH, WRAP))
         }
         for (m in list) {
@@ -341,10 +389,10 @@ class AssistActivity : Activity(), Dialogue.Listener {
                         col.addView(codeBlock(part, maxW))
                         continue
                     }
-                    val t = tv("", 15f, C.TEXT)
+                    val t = tv("", 13f, C.TEXT)
                     t.text = if (mine) part else md(part)
                     t.maxWidth = maxW
-                    t.setPadding(dp(14), dp(9), dp(14), dp(9))
+                    t.setPadding(dp(10), dp(5), dp(10), dp(5))
                     if (mine) t.background = bg(C.TILE, dp(18))
                     t.setOnLongClickListener {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

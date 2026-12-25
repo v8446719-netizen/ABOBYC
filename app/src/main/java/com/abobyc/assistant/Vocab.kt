@@ -6,15 +6,34 @@ import android.content.Context
 object Vocab {
     private val stop = setOf(
         "открой", "открыть", "чат", "диалог", "в", "на", "и", "напиши", "отправь", "вк", "телеграм", "с", "со", "мне",
-        "ему", "ей", "пожалуйста", "абобус", "джарвис", "мику", "астра", "юки", "найди", "нажми", "зайди", "перейди"
+        "ему", "ей", "пожалуйста", "абобус", "хана", "рин", "кай", "найди", "нажми", "зайди", "перейди"
     )
+
+    @Volatile
+    private var apps: List<String> = emptyList()
+    private var appsAt = 0L
+
+    private fun appNamesCached(ctx: Context): List<String> {
+        val now = System.currentTimeMillis()
+        if (now - appsAt > 600000L) {
+            appsAt = now
+            val a = ctx.applicationContext
+            Thread {
+                try {
+                    apps = Exec.appNames(a).toList()
+                } catch (e: Exception) {
+                }
+            }.start()
+        }
+        return apps
+    }
 
     /** Слова и фразы, которые пользователь вероятно произнесёт сейчас. */
     fun vocabulary(ctx: Context): List<String> {
         val out = LinkedHashSet<String>()
         val lv = AbobycAccess.live
         if (lv != null && System.currentTimeMillis() - lv.at < 180000L) out.addAll(lv.labels)
-        out.addAll(Exec.appNames(ctx))
+        out.addAll(appNamesCached(ctx))
         return out.filter { it.length in 2..70 }.take(150)
     }
 
