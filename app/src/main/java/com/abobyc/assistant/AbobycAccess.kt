@@ -190,6 +190,7 @@ class AbobycAccess : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        Crash.install(this)
         inst = this
         setFull(false)
         // островок на экране блокировки появляется через службу доступности — перестроим его

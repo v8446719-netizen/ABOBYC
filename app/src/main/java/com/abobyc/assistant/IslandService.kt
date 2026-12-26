@@ -286,6 +286,7 @@ class IslandService : Service(), Dialogue.Listener {
 
     override fun onCreate() {
         super.onCreate()
+        Crash.install(this)
         prefs = Prefs(this)
         C.applyTheme(prefs.theme)
         Dialogue.init(this)

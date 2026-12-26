@@ -725,9 +725,11 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             "\nИИ: " + Ai.byId(prefs.aiProv).name + (if (Ai.lastUsed.isNotEmpty()) " · последний ответ: " + Ai.lastUsed else "")
         col.addView(card(tv(info, 13f, C.MID)))
         col.addView(group(
-            menuRow("copy", "Скопировать журнал", "Отправьте разработчику при ошибке") { a.copyText(info + "\n\n" + Log.dump()) },
+            menuRow("copy", "Скопировать журнал", "Отправьте разработчику при ошибке") { a.copyText(info + "\n\n" + Crash.last(a) + "\n\n" + Log.dump()) },
             menuRow("refresh", "Проверить связь с ИИ", null) { aiTest() }
         ))
+        val crash = Crash.last(a)
+        if (crash.isNotEmpty()) col.addView(card(tv(crash.take(1200), 11f, C.SUB)))
         col.addView(sectionLabel("Журнал"))
         val log = Log.dump()
         col.addView(card(tv(if (log.isEmpty()) "Журнал пуст" else log, 11f, C.SUB)))

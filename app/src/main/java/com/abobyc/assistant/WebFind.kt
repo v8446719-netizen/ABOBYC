@@ -26,7 +26,7 @@ object WebFind {
     /** Это поиск внутри приложения, по карте или по телефону, а не в интернете. */
     private val inside = Regex(
         "(^|\\s)(чат\\S*|диалог\\S*|переписк\\S*|контакт\\S*|сообщени\\S*|канал\\S*|карт[еуы]|рядом|ближайш\\S*|ютуб\\S*|youtube|вк|вконтакте|" +
-            "телеграм\\S*|ватсап\\S*|whatsapp|настройк\\S*|приложени\\S*|экран\\S*|кнопк\\S*|галере\\S*|файл\\S*|заметк\\S*|музык\\S*|песн\\S*|трек\\S*|телефоне)($|\\s)",
+            "телеграм\\S*|ватсап\\S*|whatsapp|настройк\\S*|приложени\\S*|экран\\S*|кнопк\\S*|галере\\S*|файл\\S*|ошибк\\S*|уравнени\\S*|корен\\S*|корн\\S*|производн\\S*|интеграл\\S*|площад[ьи]|решени\\S*|тексте|фото|заметк\\S*|музык\\S*|песн\\S*|трек\\S*|телефоне)($|\\s)",
         RegexOption.IGNORE_CASE
     )
     private val chain = Regex("\\s+(?:и|а потом|затем)\\s+(?:напиши|отправь|открой|нажми|скинь|позвони|выбери|включи)(\\s|$)", RegexOption.IGNORE_CASE)
@@ -46,7 +46,7 @@ object WebFind {
         after.find(t)?.let { return make(it.groupValues[1], it.groupValues[2]) }
         val p = plain.find(t) ?: return null
         val q = p.groupValues[1]
-        if (inside.containsMatchIn(q) || q.startsWith("в ") || q.startsWith("на ")) return null
+        if (inside.containsMatchIn(q) || q.startsWith("в ") || q.startsWith("на ") || q.contains('=')) return null
         return make(q, if (english) "google" else "yandex")
     }
 }

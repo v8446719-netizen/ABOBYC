@@ -61,6 +61,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Crash.install(this)
         prefs = Prefs(this)
         Fx.load(prefs)
         C.applyTheme(prefs.theme)
@@ -78,7 +79,9 @@ class MainActivity : Activity() {
                 showTab(tab)
                 openSetup()
             }
-        } else if (!prefs.setupShown && savedInstanceState == null) {
+        } else if (!prefs.setupShown && savedInstanceState == null && intent?.action == Intent.ACTION_MAIN &&
+            !isAssist(intent) && intent?.extras?.let { it.containsKey("listen") || it.containsKey("chat") || it.containsKey("scan") } != true
+        ) {
             ui.postDelayed({ openSetup() }, 600L)
         }
         val now = System.currentTimeMillis()

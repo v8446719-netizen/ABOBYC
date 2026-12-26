@@ -338,7 +338,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
                         val pause = prefs.endSilenceMs.coerceIn(700, 3000).toLong()
                         main.removeCallbacks(finishRun)
                         main.removeCallbacks(forceRun)
-                        main.postDelayed(finishRun, if (quick.matches(l[0].trim())) minOf(pause, 1000L) else pause + 300L)
+                        main.postDelayed(finishRun, if (quick.matches(l[0].trim()) && !l[0].contains(" и ") && !l[0].contains("напиши")) minOf(pause, 1000L) else pause + 300L)
                     }
                     cb.onPartial(l[0])
                 }
