@@ -85,7 +85,8 @@ object Brain {
         return Act("SAY", "Что именно? Например: «выключи фонарик»")
     }
 
-    fun handle(ctx: Context, prefs: Prefs, raw: String, history: List<Msg>, say: (String) -> Unit, done: (String) -> Unit) {
+    fun handle(ctx: Context, prefs: Prefs, spoken: String, history: List<Msg>, say: (String) -> Unit, done: (String) -> Unit) {
+        val raw = En.command(spoken)
         if (busy) {
             done("Ещё выполняю предыдущую команду. Скажите «стоп», чтобы остановить.")
             return

@@ -4,19 +4,66 @@ package com.abobyc.assistant
 object L {
     @Volatile var en = false
 
+    /** Язык дат и чисел, совпадает с языком приложения. */
+    fun locale(): java.util.Locale = if (en) java.util.Locale.US else java.util.Locale("ru", "RU")
+
     fun tr(s: String): String {
         if (!en) return s
+        return translate(s, 0) ?: s
+    }
+
+    private val cyr = Regex("[\\u0400-\\u04FF]")
+    private val marks = listOf("✓ ", "✗ ", "⚠ ", "• ", "— ")
+
+    /** Шаблон «Яркость {}%» -> «Brightness {}%» для фраз, которые собираются из кусочков. */
+    private class Template(ru: String, val en: String) {
+        val head = ru.substringBefore("{}")
+        val weight = ru.length - 2 * (ru.split("{}").size - 1)
+        val re = Regex(ru.split("{}").joinToString("([\\s\\S]*?)") { Regex.escape(it) })
+    }
+
+    private val templates: List<Template> by lazy {
+        dict.entries.filter { it.key.contains("{}") }
+            .map { Template(it.key, it.value) }
+            .filter { it.weight >= 3 }
+            .sortedByDescending { it.weight }
+    }
+
+    private fun translate(s: String, depth: Int): String? {
+        if (depth > 6 || !cyr.containsMatchIn(s)) return null
         dict[s]?.let { return it }
-        if (s.startsWith("Обращение «")) return "Wake name " + s.removePrefix("Обращение ")
-        val cut = s.indexOf(" · ")
-        if (cut > 0) {
-            val head = s.substring(0, cut)
-            val tail = s.substring(cut + 3)
-            val h = dict[head]
-            val t = dict[tail]
-            if (h != null || t != null) return (h ?: head) + " · " + (t ?: tail)
+        // пробелы и переводы строк по краям не должны мешать поиску
+        val core = s.trim()
+        if (core != s) {
+            val r = translate(core, depth + 1) ?: return null
+            return s.substring(0, s.indexOf(core)) + r + s.substring(s.indexOf(core) + core.length)
         }
-        return s
+        for (m in marks) if (s.startsWith(m)) {
+            val r = translate(s.substring(m.length), depth + 1)
+            if (r != null) return m + r
+        }
+        for (t in templates) {
+            if (t.head.isNotEmpty() && !s.startsWith(t.head)) continue
+            val m = t.re.matchEntire(s) ?: continue
+            val parts = t.en.split("{}")
+            val out = StringBuilder(parts[0])
+            for (i in 1 until parts.size) {
+                val g = m.groupValues.getOrElse(i) { "" }
+                out.append(translate(g, depth + 1) ?: g).append(parts[i])
+            }
+            return out.toString()
+        }
+        for (sep in listOf("\n", " · ", ". ", ": ", ", ")) {
+            if (!s.contains(sep)) continue
+            val pieces = s.split(sep)
+            val done = pieces.map { translate(it, depth + 1) }
+            // по запятым и двоеточиям делим только если перевелись все русские части
+            val whole = pieces.indices.all { done[it] != null || !cyr.containsMatchIn(pieces[it]) }
+            if (done.any { it != null } && (sep == "\n" || sep == " · " || whole)) {
+                return pieces.indices.joinToString(sep) { done[it] ?: pieces[it] }
+            }
+        }
+        return null
     }
 
     private val dict = HashMap<String, String>()
@@ -553,6 +600,7 @@ object L {
     }
 
     init {
+        LEn.fill(dict)
         part0()
         part1()
         part2()

@@ -10,7 +10,13 @@ import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 
 /** Делает ABOBYC «цифровым помощником Android»: долгое нажатие «Домой» открывает шторку помощника и сразу слушает. */
-class AssistService : VoiceInteractionService()
+class AssistService : VoiceInteractionService() {
+    /** Система подключает помощника после перезагрузки — заодно поднимаем островок. */
+    override fun onReady() {
+        super.onReady()
+        IslandService.restore(this)
+    }
+}
 
 class AssistSessionService : VoiceInteractionSessionService() {
     override fun onNewSession(args: Bundle?): VoiceInteractionSession = AssistSession(this)

@@ -49,6 +49,58 @@ class Prefs(ctx: Context) {
         get() = str("city", "")
         set(v) = putS("city", v)
 
+    var nick: String
+        get() = str("nick", "")
+        set(v) = putS("nick", v)
+
+    /** Случайный ключ этого телефона: по нему сервер ников узнаёт владельца. */
+    var nickSecret: String
+        get() = str("nick_secret", "")
+        set(v) = putS("nick_secret", v)
+
+    /** Заставка знакомства уже показана. */
+    var welcomed: Boolean
+        get() = bool("welcomed", false)
+        set(v) = putB("welcomed", v)
+
+    /** Память включена в новых чатах (в каждом чате можно поменять). */
+    var newChatMemory: Boolean
+        get() = bool("new_chat_mem", true)
+        set(v) = putB("new_chat_mem", v)
+
+    /** Ассистент иногда сам спрашивает о вас, чтобы лучше помогать. */
+    var getToKnow: Boolean
+        get() = bool("get_to_know", true)
+        set(v) = putB("get_to_know", v)
+
+    /** Островок был включён: после перезагрузки он поднимется сам. */
+    var islandOn: Boolean
+        get() = bool("island_on", false)
+        set(v) = putB("island_on", v)
+
+    /** Показывать в островке то, что вы говорите. */
+    var islandWords: Boolean
+        get() = bool("island_words", false)
+        set(v) = putB("island_words", v)
+
+    var islandW: Int
+        get() = int("isl_w", 100).coerceIn(60, 200)
+        set(v) = putI("isl_w", v)
+
+    var islandH: Int
+        get() = int("isl_h", 100).coerceIn(60, 200)
+        set(v) = putI("isl_h", v)
+
+    /** Боковая полоска: 0 нет, 1 слева, 2 справа. */
+    var islandDock: Int
+        get() = int("isl_dock", 0)
+        set(v) = putI("isl_dock", v)
+
+    /** Боковая полоска только на рабочем столе. */
+    var islandDockDesk: Boolean
+        get() = bool("isl_dock_desk", false)
+        set(v) = putB("isl_dock_desk", v)
+
     var lastUpdateCheck: Long
         get() = sp.getLong("upd_check", 0L)
         set(v) { sp.edit().putLong("upd_check", v).apply() }

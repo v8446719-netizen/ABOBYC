@@ -73,7 +73,12 @@ class MainActivity : Activity() {
         pages = Pages(this)
         buildRoot()
         showTab(0)
-        if (!prefs.onboarded) askName()
+        if (!prefs.welcomed) {
+            Welcome.show(this) {
+                requestPerms()
+                showTab(tab)
+            }
+        }
         val now = System.currentTimeMillis()
         if (prefs.onboarded && now - prefs.lastUpdateCheck > 6L * 3600L * 1000L) {
             prefs.lastUpdateCheck = now
@@ -154,6 +159,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        IslandService.restore(this)
         cur = this
         IslandRules.appVisible = true
         IslandService.inst?.evaluate()
@@ -252,6 +258,7 @@ class MainActivity : Activity() {
     }
 
     fun stopIsland() {
+        prefs.islandOn = false
         stopService(Intent(this, IslandService::class.java))
     }
 
@@ -427,7 +434,7 @@ class MainActivity : Activity() {
     }
 
     private lateinit var list: LinearLayout
-    private val dateFmt = SimpleDateFormat("d MMM, HH:mm", Locale("ru", "RU"))
+    private val dateFmt get() = SimpleDateFormat("d MMM, HH:mm", L.locale())
 
     private fun renderChatList(l: LinearLayout) {
         l.removeAllViews()
@@ -469,6 +476,7 @@ class MainActivity : Activity() {
             val items = listOf(
                 "pin" to (if (c.pinned) "Открепить" else "Закрепить"),
                 "pencil" to "Переименовать",
+                "brain" to (if (ChatMemory.enabled(this, c.id)) "Память чата: включена" else "Память чата: выключена"),
                 "copy" to "Скопировать переписку",
                 "trash" to "Удалить"
             )
@@ -478,7 +486,7 @@ class MainActivity : Activity() {
                     chatAction(c, i)
                 } as LinearLayout
                 r.setPadding(0, dp(7), 0, dp(7))
-                if (i == 3) ((r.getChildAt(1) as LinearLayout).getChildAt(0) as android.widget.TextView).setTextColor(0xFFFF6B6B.toInt())
+                if (i == 4) ((r.getChildAt(1) as LinearLayout).getChildAt(0) as android.widget.TextView).setTextColor(0xFFFF6B6B.toInt())
                 box.addView(r)
             }
         }
@@ -494,34 +502,19 @@ class MainActivity : Activity() {
                     if (t.isNotEmpty()) chats.rename(c.id, t)
                     showTab(0)
                 }
-                2 -> copyText(chats.export(c.id))
+                2 -> {
+                    val on = !ChatMemory.enabled(this, c.id)
+                    ChatMemory.setEnabled(this, c.id, on)
+                    toast(if (on) "Память чата включена" else "Память чата выключена")
+                }
+                3 -> copyText(chats.export(c.id))
                 else -> confirmDialog("Удалить чат?", "«" + c.title + "» будет удалён без возможности восстановления.", "Удалить") {
                     chats.delete(c.id)
+                    ChatMemory.forget(this, c.id)
                     if (Dialogue.chatId == c.id) Dialogue.newChat(false)
                     showTab(0)
                 }
             }
-    }
-
-    // ---------- имя при первом запуске ----------
-
-    private fun askName() {
-        sheet("Как к вам обращаться?") { box, dismiss ->
-            val et = field("Ваше имя", "")
-            et.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
-            box.addView(et, LinearLayout.LayoutParams(MATCH, WRAP))
-            dialogButtons(box, "Готово", "Пропустить", {
-                prefs.onboarded = true
-                dismiss()
-                requestPerms()
-            }, {
-                prefs.name = et.text.toString().trim()
-                prefs.onboarded = true
-                dismiss()
-                requestPerms()
-                showTab(tab)
-            })
-        }
     }
 
     // ---------- экран чата ----------
@@ -1213,8 +1206,8 @@ class MainActivity : Activity() {
             override fun onState(s: Dialogue.State) {
                 setAction()
                 status.text = when (s) {
-                    Dialogue.State.LISTEN -> "Слушаю…"
-                    Dialogue.State.SPEAK -> "Отвечаю…"
+                    Dialogue.State.LISTEN -> L.tr("Слушаю…")
+                    Dialogue.State.SPEAK -> L.tr("Отвечаю…")
                     else -> ""
                 }
                 render()
@@ -1225,7 +1218,7 @@ class MainActivity : Activity() {
             }
 
             override fun onNotice(s: String) {
-                status.text = s
+                status.text = L.tr(s)
             }
         }
         chatListener = li

@@ -88,7 +88,7 @@ class Chats(ctx: Context) {
 
     fun save(id: String, l: List<Msg>) {
         val a = JSONArray()
-        for (m in l.takeLast(200)) {
+        for (m in l.takeLast(1000)) {
             val o = JSONObject()
             o.put("r", m.role)
             o.put("t", m.text)

@@ -191,5 +191,5 @@ class CropActivity : Activity() {
         toast("Обведите задачу пальцем")
     }
 
-    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
+    private fun toast(s: String) = android.widget.Toast.makeText(this, L.tr(s), android.widget.Toast.LENGTH_SHORT).show()
 }

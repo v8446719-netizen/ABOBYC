@@ -185,8 +185,15 @@ object Ai {
         sb.append("Ты — " + Persona.name + ", умный и дружелюбный голосовой ассистент на телефоне Android. Не повторяй одни и те же приветствия и обороты. ").append(who)
         sb.append(" Сейчас: ").append(now).append(". Город пользователя по умолчанию: ")
         sb.append(if (prefs.city.isNotEmpty()) prefs.city else "не задан").append(".\n")
-        if (prefs.memoryOn && mem.isNotEmpty()) {
-            sb.append("Что ты помнишь о пользователе: ").append(mem.takeLast(30).joinToString("; ")).append(".\n")
+        val app = Persona.app
+        val remember = app == null || ChatMemory.enabled(app, Dialogue.chatId)
+        if (prefs.memoryOn && remember) {
+            if (mem.isNotEmpty()) sb.append("Что ты помнишь о пользователе: ").append(mem.takeLast(60).joinToString("; ")).append(".\n")
+            if (app != null) {
+                val sum = ChatMemory.summary(app, Dialogue.chatId)
+                if (sum.isNotEmpty()) sb.append("Краткое содержание начала этого чата: ").append(sum).append("\n")
+            }
+            if (prefs.getToKnow) sb.append("Узнавай человека лучше: иногда (не в каждом ответе и не во время команд) задай один лёгкий дружеский вопрос о нём по теме разговора. ")
         }
         if (al.isNotEmpty()) {
             sb.append("Псевдонимы контактов (слово пользователя = имя в телефонной книге): ")
@@ -660,9 +667,9 @@ object Ai {
         val used = ArrayList<Msg>()
         for (m in history.asReversed()) {
             if (m.role != "u" && m.text.startsWith("⚠")) continue
-            val t = Imgs.strip(m.text).lines().filter { !it.startsWith("🧠") }.joinToString("\n").trim().take(1500)
+            val t = Imgs.strip(m.text).lines().filter { !it.startsWith("🧠") }.joinToString("\n").trim().take(4000)
             if (t.isEmpty()) continue
-            if (t.length > left || used.size >= (if (p.id == "local") 4 else 12)) break
+            if (t.length > left || used.size >= (if (p.id == "local") 4 else 40)) break
             left -= t.length
             used.add(0, Msg(m.role, t, m.ts))
         }

@@ -150,6 +150,7 @@ class AbobycAccess : AccessibilityService() {
         inst = this
         // островок на экране блокировки появляется через службу доступности — перестроим его
         IslandService.inst?.reloadLayout()
+        IslandService.restore(this)
     }
 
     private val liveThread = android.os.HandlerThread("abobyc-live").also { it.start() }

@@ -384,9 +384,9 @@ object Exec {
                 return Res(true, "Открываю " + a.arg)
             }
 
-            "TIME" -> return Res(true, "Сейчас " + SimpleDateFormat("HH:mm", RU).format(Date()))
+            "TIME" -> return Res(true, "Сейчас " + SimpleDateFormat("HH:mm", L.locale()).format(Date()))
 
-            "DATE" -> return Res(true, "Сегодня " + SimpleDateFormat("d MMMM yyyy, EEEE", RU).format(Date()))
+            "DATE" -> return Res(true, "Сегодня " + SimpleDateFormat("d MMMM yyyy, EEEE", L.locale()).format(Date()))
 
             "BATTERY" -> {
                 val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager

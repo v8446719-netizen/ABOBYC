@@ -52,7 +52,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(ctx, Reminders.CH)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle("ABOBYC · напоминание")
+            .setContentTitle(L.tr("ABOBYC · напоминание"))
             .setContentText(text)
             .setContentIntent(open)
             .setAutoCancel(true)
@@ -65,7 +65,8 @@ class ReminderReceiver : BroadcastReceiver() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, i: Intent) {
-        if (i.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (i.action != Intent.ACTION_BOOT_COMPLETED && i.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        IslandService.restore(ctx)
         val now = System.currentTimeMillis()
         for (r in Prefs(ctx).reminders()) {
             if (r.at > now) Reminders.schedule(ctx, r)

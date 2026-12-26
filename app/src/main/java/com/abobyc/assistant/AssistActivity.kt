@@ -258,7 +258,7 @@ class AssistActivity : Activity(), Dialogue.Listener {
                     val f = java.io.File(acc.cacheDir, "crop.jpg")
                     f.writeBytes(android.util.Base64.decode(b, android.util.Base64.DEFAULT))
                     acc.startActivity(Intent(acc, CropActivity::class.java).putExtra("path", f.path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } else Toast.makeText(acc, "Не получилось сделать снимок", Toast.LENGTH_SHORT).show()
+                } else Toast.makeText(acc, L.tr("Не получилось сделать снимок"), Toast.LENGTH_SHORT).show()
             }
         }.start()
     }
@@ -314,8 +314,8 @@ class AssistActivity : Activity(), Dialogue.Listener {
                 val item = res.first
                 if (item != null) {
                     attach = item
-                    status.text = "📎 " + item.name.take(30) + " · напишите вопрос и отправьте"
-                } else status.text = res.second ?: "Не получилось прочитать"
+                    status.text = "📎 " + item.name.take(30) + L.tr(" · напишите вопрос и отправьте")
+                } else status.text = L.tr(res.second ?: "Не получилось прочитать")
             }
         }.start()
     }
@@ -444,7 +444,7 @@ class AssistActivity : Activity(), Dialogue.Listener {
     }
 
     override fun onNotice(s: String) {
-        status.text = s
+        status.text = L.tr(s)
     }
 
     // ---------- жизнь окна ----------

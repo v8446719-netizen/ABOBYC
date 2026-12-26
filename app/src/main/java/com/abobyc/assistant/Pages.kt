@@ -402,13 +402,13 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         val u = LinearLayout(this)
         u.orientation = LinearLayout.HORIZONTAL
         u.gravity = Gravity.CENTER_VERTICAL
-        val av = FrameLayout(this)
-        av.background = bg(C.TILE, dp(32))
-        av.addView(LogoView(this, C.TEXT), FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
+        val av = Avatar.view(a, 64)
+        av.setOnClickListener { pickAvatar() }
+        av.press()
         u.addView(av, LinearLayout.LayoutParams(dp(64), dp(64)))
         val tc = vbox()
         tc.addView(tv(if (prefs.name.isNotEmpty()) prefs.name else "Пользователь", 20f, C.TEXT, true))
-        tc.addView(tv("ABOBYC · данные на устройстве", 13f, C.SUB))
+        tc.addView(tv(if (prefs.nick.isNotEmpty()) "@" + prefs.nick else "ABOBYC · данные на устройстве", 13f, C.SUB))
         val tl = LinearLayout.LayoutParams(0, WRAP, 1f)
         tl.leftMargin = dp(16)
         u.addView(tc, tl)
@@ -419,6 +419,23 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             }
         })
         col.addView(card(u, 18))
+        col.addView(group(
+            menuRow("user", "Аватарка", "Фото или анимированная картинка") { pickAvatar() },
+            menuRow("pencil", "Ник", if (prefs.nick.isNotEmpty()) "@" + prefs.nick else "Придумайте свой ник") {
+                inputDialog("Ваш ник", "Например: abobus", prefs.nick) { wanted ->
+                    if (wanted.isNotEmpty()) Nick.claim(a, wanted) { r ->
+                        a.toast(Nick.message(r))
+                        a.refreshTab()
+                    }
+                }
+            },
+            menuRow("globe", "Город", if (prefs.city.isNotEmpty()) prefs.city else "Не задан") {
+                inputDialog("Ваш город", "Ваш город", prefs.city) {
+                    prefs.city = it
+                    a.refreshTab()
+                }
+            }
+        ))
 
         col.addView(group(
             menuRow("bell", "Напоминания", "Созданные голосом") { a.push("Напоминания") { remindersPage() } },
@@ -436,6 +453,14 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         return col
     }
 
+    private fun pickAvatar() {
+        a.pickContent("image/*") { uri ->
+            if (uri != null) {
+                if (Avatar.save(a, uri)) a.refreshTab() else a.toast("Не удалось открыть картинку")
+            }
+        }
+    }
+
     // ---------- простые страницы ----------
 
     fun remindersPage(): View {
@@ -445,7 +470,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             col.addView(hintText("Пока нет напоминаний. Скажите: «напомни через 10 минут позвонить маме»."))
             return col
         }
-        val fmt = SimpleDateFormat("d MMM, HH:mm", Locale("ru", "RU"))
+        val fmt = SimpleDateFormat("d MMM, HH:mm", L.locale())
         val rows = ArrayList<View>()
         for (r in l) {
             rows.add(menuRow("bell", r.text, fmt.format(Date(r.at))) {
@@ -467,6 +492,19 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         fun row(icon: String, title: String, ok: Boolean, action: () -> Unit) {
             col.addView(group(valueRow(icon, title, if (ok) "Выдано" else "Выдать", action)))
         }
+        col.addView(hintText("Если после перезагрузки помощник или островок пропадают, разрешите автозапуск и работу без ограничений батареи."))
+        col.addView(group(
+            menuRow("bolt", "Работа без ограничений батареи", "Выберите «Все приложения» → ABOBYC → Не оптимизировать") {
+                try {
+                    a.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (e: Exception) {
+                    a.toast("Не получилось открыть настройки")
+                }
+            },
+            menuRow("refresh", "Автозапуск", "Откроются свойства приложения: включите автозапуск") {
+                a.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+            }
+        ))
         row("mic", "Микрофон", a.hasPerm(Manifest.permission.RECORD_AUDIO)) { a.requestPerms() }
         row("user", "Контакты (позвонить и написать по имени)", a.hasPerm(Manifest.permission.READ_CONTACTS)) { a.requestPerms() }
         row("phone", "Звонки без кнопки вызова", a.hasPerm(Manifest.permission.CALL_PHONE)) { a.requestPerms() }
@@ -598,7 +636,9 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         val col = vbox()
         col.addView(group(
             toggleRow("brain", "Память включена", "ИИ учитывает факты о вас в ответах", prefs.memoryOn) { prefs.memoryOn = it },
-            toggleRow("sparkle", "Запоминать самому", "Имя, город, близкие, вкусы и привычки — из ваших слов в чате", prefs.autoMemory) { prefs.autoMemory = it }
+            toggleRow("sparkle", "Запоминать самому", "Имя, город, близкие, вкусы и привычки — из ваших слов в чате", prefs.autoMemory) { prefs.autoMemory = it },
+            toggleRow("message", "Память в новых чатах", "В каждом чате можно поменять через ⋮", prefs.newChatMemory) { prefs.newChatMemory = it },
+            toggleRow("user", "Знакомиться ближе", "Иногда спрашивать о вас, чтобы лучше помогать", prefs.getToKnow) { prefs.getToKnow = it }
         ))
         col.addView(sectionLabel("Что я помню"))
         val mem = prefs.memory()
@@ -805,7 +845,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         dialog.setOnDismissListener { cancel.set(true) }
         Updater.fetch(this, cancel, { pct ->
             bar?.progress = pct
-            status?.text = "Скачиваю… $pct%"
+            status?.text = L.tr("Скачиваю… $pct%")
         }) { file, error ->
             if (!a.isFinishing && !a.isDestroyed) {
                 dialog.dismiss()

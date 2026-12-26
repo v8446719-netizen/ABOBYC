@@ -107,6 +107,39 @@ class IslandService : Service(), Dialogue.Listener {
 
         @Volatile
         var inst: IslandService? = null
+
+        /** Поднимает островок, если он был включён (после перезагрузки или обновления). */
+        fun restore(ctx: Context) {
+            val prefs = Prefs(ctx)
+            if (!prefs.islandOn || (running && inst?.micType == true)) return
+            if (!android.provider.Settings.canDrawOverlays(ctx)) return
+            if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+            try {
+                ctx.startForegroundService(Intent(ctx, IslandService::class.java))
+            } catch (e: Exception) {
+                Log.add("островок: не поднялся " + (e.message ?: ""))
+            }
+        }
+    }
+
+    private var micType = false
+    private var note: Notification? = null
+
+    /** После перезагрузки Android не даёт службе микрофон — стартуем без него и добираем позже. */
+    private fun foreground(n: Notification) {
+        if (Build.VERSION.SDK_INT < 30) {
+            startForeground(7, n)
+            micType = true
+            return
+        }
+        try {
+            startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            micType = true
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT < 34) throw e
+            startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            micType = false
+        }
     }
 
     private var wm: WindowManager? = null
@@ -210,7 +243,16 @@ class IslandService : Service(), Dialogue.Listener {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val n = note
+        if (!micType && n != null) {
+            try {
+                foreground(n)
+            } catch (e: Exception) {
+            }
+        }
+        return START_STICKY
+    }
 
     private val screenWatch = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -220,52 +262,26 @@ class IslandService : Service(), Dialogue.Listener {
     }
     private var watching = false
 
-    private var charge: ChargeView? = null
-    private var chargeWm: WindowManager? = null
+    private var battery: BatteryView? = null
+    private var charging = false
+    private var batteryPercent = 0
 
+    /** Заряд показываем прямо в своём островке, пока телефон на зарядке. */
     private val powerWatch = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            h.postDelayed({ showCharge() }, 400L)
+            readBattery(intent ?: return)
         }
     }
 
-    private fun hideCharge() {
-        val v = charge ?: return
-        charge = null
-        v.stop()
-        try {
-            chargeWm?.removeView(v)
-        } catch (e: Exception) {
-        }
-    }
-
-    /** Отдельное окно поверх экрана: сам островок не трогаем. */
-    private fun showCharge() {
-        // в играх и видео не мешаем
-        if (!IslandRules.appVisible && !IslandRules.visible(this, prefs, true)) return
-        hideCharge()
-        val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
-        val percent = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
-        val a11y = AbobycAccess.inst
-        val target = (if (a11y != null) a11y.getSystemService(Context.WINDOW_SERVICE) as? WindowManager else wm) ?: return
-        val type = if (a11y != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        val params = WindowManager.LayoutParams(
-            px(250f), px(46f), type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        )
-        params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        params.y = statusHeight() + px(4f)
-        val v = ChargeView(this, percent)
-        try {
-            target.addView(v, params)
-        } catch (e: Exception) {
-            return
-        }
-        charge = v
-        chargeWm = target
-        v.play { hideCharge() }
+    private fun readBattery(i: Intent) {
+        val level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+        val was = charging
+        charging = i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0
+        if (level >= 0 && scale > 0) batteryPercent = level * 100 / scale
+        battery?.percent = batteryPercent
+        // размер островка меняется только при подключении и отключении
+        if (was != charging) refreshLabel()
     }
 
     override fun onCreate() {
@@ -278,26 +294,27 @@ class IslandService : Service(), Dialogue.Listener {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, "abobyc_island")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("ABOBYC работает")
-            .setContentText("Островок включён")
+            .setContentTitle(L.tr("ABOBYC работает"))
+            .setContentText(L.tr("Островок включён"))
             .setContentIntent(open)
             .build()
         try {
-            if (Build.VERSION.SDK_INT >= 30) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            else startForeground(7, n)
+            note = n
+            foreground(n)
         } catch (e: Exception) {
-            Toast.makeText(this, "Не удалось запустить островок: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
+            Toast.makeText(this, L.tr("Не удалось запустить островок: " + (e.message ?: "")), Toast.LENGTH_LONG).show()
             stopSelf()
             return
         }
         if (!android.provider.Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Разрешите «Поверх других приложений»", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, L.tr("Разрешите «Поверх других приложений»"), Toast.LENGTH_LONG).show()
             stopSelf()
             return
         }
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         running = true
         inst = this
+        prefs.islandOn = true
         build()
         val screenEvents = android.content.IntentFilter(Intent.ACTION_SCREEN_ON)
         screenEvents.addAction(Intent.ACTION_SCREEN_OFF)
@@ -306,9 +323,10 @@ class IslandService : Service(), Dialogue.Listener {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenWatch, screenEvents, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(screenWatch, screenEvents)
         watching = true
-        val power = android.content.IntentFilter(Intent.ACTION_POWER_CONNECTED)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerWatch, power, Context.RECEIVER_NOT_EXPORTED)
+        val power = android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        val now = if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerWatch, power, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(powerWatch, power)
+        if (now != null) readBattery(now)
         Dialogue.add(this)
         Dialogue.setWake(prefs.wake)
         h.post(tick)
@@ -326,7 +344,6 @@ class IslandService : Service(), Dialogue.Listener {
             unregisterReceiver(screenWatch)
             unregisterReceiver(powerWatch)
         }
-        hideCharge()
         watching = false
         Dialogue.remove(this)
         Dialogue.setWake(false)
@@ -379,6 +396,8 @@ class IslandService : Service(), Dialogue.Listener {
     private var cam: android.graphics.Rect? = null
 
     private var waveBox: View? = null
+    private var textBox: View? = null
+    private var docksize: LinearLayout.LayoutParams? = null
 
     /** -1 камера в левом углу, 1 в правом, 0 по центру. */
     private var camSide = 0
@@ -445,6 +464,12 @@ class IslandService : Service(), Dialogue.Listener {
         maxOf(px(26f * prefs.islandScale.coerceIn(0.6f, 1.8f)), hole.height() + px(6f))
 
     private fun position(params: WindowManager.LayoutParams) {
+        if (builtDocked) {
+            params.gravity = Gravity.TOP or (if (prefs.islandDock == 1) Gravity.LEFT else Gravity.RIGHT)
+            params.x = 0
+            params.y = if (prefs.islandY < 0) resources.displayMetrics.heightPixels / 3 else prefs.islandY
+            return
+        }
         val hole = cam
         if (hole == null) {
             params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -468,7 +493,7 @@ class IslandService : Service(), Dialogue.Listener {
                 params.x = hole.centerX() - screen / 2
             }
         }
-        params.y = maxOf(0, hole.centerY() - camHeight(hole) / 2)
+        params.y = maxOf(0, hole.centerY() - maxOf((camHeight(hole) * prefs.islandH / 100f).toInt(), hole.height() + px(6f)) / 2)
     }
 
     /** Ставит островок на место, выбранное для текущего экрана. */
@@ -481,6 +506,10 @@ class IslandService : Service(), Dialogue.Listener {
         val r = root ?: return
         if (z == IslandRules.zone || !added) return
         IslandRules.zone = z
+        if (docked() != builtDocked) {
+            reloadLayout()
+            return
+        }
         position(params)
         try {
             (addedWm ?: wm)?.updateViewLayout(r, params)
@@ -491,8 +520,8 @@ class IslandService : Service(), Dialogue.Listener {
     /** Показать или спрятать по правилам. */
     fun evaluate() {
         h.post {
-            val r = root ?: return@post
             place()
+            val r = root ?: return@post
             val active = Dialogue.state != Dialogue.State.IDLE || card?.visibility == View.VISIBLE
             val show = IslandRules.visible(this, prefs, active)
             val v = if (show) View.VISIBLE else View.GONE
@@ -500,7 +529,16 @@ class IslandService : Service(), Dialogue.Listener {
         }
     }
 
+    /** Боковая полоска сейчас нужна? */
+    private fun docked(): Boolean =
+        prefs.islandDock != 0 && (!prefs.islandDockDesk || IslandRules.zone == 1)
+
+    private var builtDocked = false
+
     private fun build() {
+        builtDocked = docked()
+        val kw = prefs.islandW / 100f
+        val kh = prefs.islandH / 100f
         val sc = prefs.islandScale.coerceIn(0.6f, 1.8f)
         fun d(v: Float): Int = (v * sc * resources.displayMetrics.density).toInt()
         val r = LinearLayout(this)
@@ -510,8 +548,8 @@ class IslandService : Service(), Dialogue.Listener {
         val p = LinearLayout(this)
         p.orientation = LinearLayout.HORIZONTAL
         p.gravity = Gravity.CENTER_VERTICAL
-        p.setPadding(d(14f), d(8f), d(16f), d(8f))
-        val h0 = d(40f)
+        p.setPadding(d(14f * kw), d(8f * kh), d(16f * kw), d(8f * kh))
+        val h0 = d(40f * kh)
         val radius = (h0 / 2f * prefs.islandRadius.coerceIn(0, 100) / 100f).toInt()
         val look = IslandLook(prefs)
         val fill = look.fill
@@ -523,7 +561,7 @@ class IslandService : Service(), Dialogue.Listener {
         val w = WaveView(this)
         w.style = prefs.islandIndicator.coerceIn(0, 2)
         w.color = look.wave
-        cam = if (prefs.islandCamera && resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) cameraRect() else null
+        cam = if (!builtDocked && prefs.islandCamera && resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) cameraRect() else null
         val hole = cam
         val screen = resources.displayMetrics.widthPixels
         camSide = if (hole == null) 0 else if (hole.centerX() < screen * 0.33f) -1 else if (hole.centerX() > screen * 0.67f) 1 else 0
@@ -532,19 +570,48 @@ class IslandService : Service(), Dialogue.Listener {
         t.maxLines = 1
         t.ellipsize = android.text.TextUtils.TruncateAt.END
         waveBox = null
-        if (hole == null) {
-            p.addView(w, LinearLayout.LayoutParams(d(30f), d(22f)))
+        textBox = null
+        docksize = null
+        val b = BatteryView(this)
+        b.percent = batteryPercent
+        b.textColor = text
+        b.visibility = View.GONE
+        battery = b
+        if (builtDocked) {
+            // маленькая капсула у края экрана
+            p.orientation = LinearLayout.VERTICAL
+            p.gravity = Gravity.CENTER
+            p.setPadding(d(3f), d(6f), d(3f), d(6f))
+            val wide = d(22f * kw)
+            p.background = bg(fill, (wide / 2f * prefs.islandRadius.coerceIn(0, 100) / 100f).toInt(), maxOf(1, d(1f)), stroke)
+            p.addView(w, LinearLayout.LayoutParams(d(16f * kw), d(20f)))
+            t.visibility = View.GONE
+            r.gravity = if (prefs.islandDock == 1) Gravity.LEFT else Gravity.RIGHT
+            val lpB = LinearLayout.LayoutParams(d(20f * kw), d(12f))
+            lpB.topMargin = d(4f)
+            p.addView(b, lpB)
+            val lpP = LinearLayout.LayoutParams(wide, d(72f * kh))
+            docksize = lpP
+            r.addView(p, lpP)
+        } else if (hole == null) {
+            p.minimumHeight = h0
+            if (prefs.islandW > 100) p.minimumWidth = minOf(d(130f * kw), (screen * 0.92f).toInt())
+            p.gravity = Gravity.CENTER
+            p.addView(w, LinearLayout.LayoutParams(d(30f * kw), d(22f * kh)))
             t.textSize = 13f * sc
-            t.maxWidth = (screen * 0.62f).toInt()
+            t.maxWidth = (screen * 0.62f * minOf(kw, 1.3f)).toInt()
             val lpT = LinearLayout.LayoutParams(WRAP, WRAP)
             lpT.leftMargin = d(8f)
             p.addView(t, lpT)
+            val lpB = LinearLayout.LayoutParams(d(30f), d(15f))
+            lpB.leftMargin = d(8f)
+            p.addView(b, lpB)
             r.addView(p, LinearLayout.LayoutParams(WRAP, WRAP))
         } else {
-            val height = camHeight(hole)
+            val height = maxOf((camHeight(hole) * kh).toInt(), hole.height() + px(6f))
             val side = LinearLayout(this)
             side.gravity = Gravity.CENTER
-            side.addView(w, LinearLayout.LayoutParams(d(18f), minOf(d(14f), height - px(6f))))
+            side.addView(w, LinearLayout.LayoutParams(d(18f * kw), minOf(d(14f), height - px(6f))))
             waveBox = side
             val gap = View(this)
             val gapW = hole.width() + px(8f)
@@ -557,15 +624,17 @@ class IslandService : Service(), Dialogue.Listener {
             when (camSide) {
                 -1 -> {
                     p.addView(gap, LinearLayout.LayoutParams(gapW, 1))
-                    p.addView(side, LinearLayout.LayoutParams(d(28f), height))
-                    t.maxWidth = d(110f)
+                    p.addView(side, LinearLayout.LayoutParams(d(28f * kw), height))
+                    t.maxWidth = d(110f * kw)
                     p.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
+                    p.addView(b, LinearLayout.LayoutParams(d(28f), minOf(d(14f), height - px(6f))))
                     p.setPadding(0, 0, px(6f), 0)
                 }
                 1 -> {
-                    t.maxWidth = d(110f)
+                    p.addView(b, LinearLayout.LayoutParams(d(28f), minOf(d(14f), height - px(6f))))
+                    t.maxWidth = d(110f * kw)
                     p.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
-                    p.addView(side, LinearLayout.LayoutParams(d(28f), height))
+                    p.addView(side, LinearLayout.LayoutParams(d(28f * kw), height))
                     p.addView(gap, LinearLayout.LayoutParams(gapW, 1))
                     p.setPadding(px(6f), 0, 0, 0)
                 }
@@ -573,7 +642,13 @@ class IslandService : Service(), Dialogue.Listener {
                     // по бокам от камеры равные половины, иначе она уедет из середины
                     p.addView(side, LinearLayout.LayoutParams(d(30f), height))
                     p.addView(gap, LinearLayout.LayoutParams(gapW, 1))
-                    p.addView(t, LinearLayout.LayoutParams(d(30f), WRAP))
+                    // справа от камеры: в разговоре текст, в покое аккумулятор
+                    val right = LinearLayout(this)
+                    right.gravity = Gravity.CENTER
+                    right.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
+                    right.addView(b, LinearLayout.LayoutParams(d(28f), minOf(d(14f), height - px(6f))))
+                    textBox = right
+                    p.addView(right, LinearLayout.LayoutParams(d(30f), height))
                 }
             }
             r.gravity = when (camSide) {
@@ -633,7 +708,7 @@ class IslandService : Service(), Dialogue.Listener {
             added = true
             addedWm = wmx
         } catch (e: Exception) {
-            Toast.makeText(this, "Островок: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
+            Toast.makeText(this, L.tr("Островок: " + (e.message ?: "")), Toast.LENGTH_LONG).show()
         }
         if (Dialogue.state != Dialogue.State.IDLE) w.start()
         refreshLabel()
@@ -646,9 +721,20 @@ class IslandService : Service(), Dialogue.Listener {
             Dialogue.State.LISTEN -> t.text = L.tr("Слушаю…")
             Dialogue.State.THINK -> t.text = L.tr("Думаю…")
             Dialogue.State.SPEAK -> t.text = L.tr("Отвечаю…")
-            else -> t.text = idle
+            else -> t.text = L.tr(idle)
         }
         val idleNow = Dialogue.state == Dialogue.State.IDLE
+        val scale = prefs.islandScale.coerceIn(0.6f, 1.8f)
+        battery?.visibility = if (charging) View.VISIBLE else View.GONE
+        docksize?.let {
+            // боковой капсуле нужно чуть больше высоты под аккумулятор
+            it.height = ((72f * prefs.islandH / 100f + if (charging) 16f else 0f) * scale * resources.displayMetrics.density).toInt()
+            pill?.layoutParams = it
+        }
+        if (builtDocked) {
+            t.visibility = View.GONE
+            return
+        }
         if (cam == null) {
             t.visibility = if (prefs.islandCompact && idleNow) View.GONE else View.VISIBLE
             return
@@ -656,13 +742,15 @@ class IslandService : Service(), Dialogue.Listener {
         // вокруг камеры: в покое только маленькая капсула, текст появляется при разговоре
         val sc = prefs.islandScale.coerceIn(0.6f, 1.8f)
         if (camSide == 0) {
-            val width = px((if (idleNow) 30f else 76f) * sc)
-            for (v in listOfNotNull(waveBox, t)) {
+            val width = px((if (idleNow) 30f else 76f) * sc * prefs.islandW / 100f)
+            // в разговоре место справа занимает текст
+            if (!idleNow) battery?.visibility = View.GONE
+            for (v in listOfNotNull(waveBox, textBox)) {
                 val lp = v.layoutParams ?: continue
                 lp.width = width
                 v.layoutParams = lp
             }
-            t.visibility = if (idleNow) View.INVISIBLE else View.VISIBLE
+            t.visibility = if (!idleNow) View.VISIBLE else if (charging) View.GONE else View.INVISIBLE
         } else {
             t.visibility = if (idleNow) View.GONE else View.VISIBLE
         }
@@ -671,7 +759,6 @@ class IslandService : Service(), Dialogue.Listener {
     private fun touch(e: MotionEvent, params: WindowManager.LayoutParams): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                place()
                 downX = e.rawX
                 downY = e.rawY
                 startX = params.x
@@ -692,9 +779,9 @@ class IslandService : Service(), Dialogue.Listener {
                 if (!prefs.islandPinned && cam == null && (abs(dx) > 14f || abs(dy) > 14f)) {
                     moved = true
                     h.removeCallbacks(longRun)
-                    var x = startX + dx.toInt()
+                    var x = if (builtDocked) 0 else startX + dx.toInt()
                     // прилипание к центру по горизонтали, высота остаётся вашей
-                    if (abs(x) < resources.displayMetrics.density * 24) {
+                    if (!builtDocked && abs(x) < resources.displayMetrics.density * 24) {
                         if (params.x != 0) root?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                         x = 0
                     }
@@ -733,7 +820,7 @@ class IslandService : Service(), Dialogue.Listener {
     }
 
     override fun onPartial(t: String) {
-        if (Dialogue.state == Dialogue.State.LISTEN && t.isNotBlank()) label?.text = t
+        if (prefs.islandWords && Dialogue.state == Dialogue.State.LISTEN && t.isNotBlank()) label?.text = t
     }
 
     override fun onLevel(db: Float) {
@@ -754,6 +841,6 @@ class IslandService : Service(), Dialogue.Listener {
 
     override fun onNotice(s: String) {
         if (IslandRules.appVisible) return
-        if (Dialogue.state == Dialogue.State.IDLE) Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+        if (Dialogue.state == Dialogue.State.IDLE) Toast.makeText(this, L.tr(s), Toast.LENGTH_SHORT).show()
     }
 }

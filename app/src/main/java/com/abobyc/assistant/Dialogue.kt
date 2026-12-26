@@ -132,6 +132,7 @@ object Dialogue {
     fun clearCurrent() {
         messages.clear()
         chats?.delete(chatId)
+        ChatMemory.forget(ctx(), chatId)
         for (l in listeners) l.onChanged()
     }
 
@@ -144,7 +145,7 @@ object Dialogue {
     }
 
     private fun notice(s: String) {
-        for (l in listeners) l.onNotice(s)
+        for (l in listeners) l.onNotice(L.tr(s))
     }
 
     /** Нажатие на микрофон: слушать / остановить. */
@@ -257,10 +258,10 @@ object Dialogue {
             digest(c, prefs, byVoice)
             return
         }
-        val learned = if (prefs.memoryOn && prefs.autoMemory) Memo.learn(prefs, text) else emptyList()
-        val hist = ArrayList<Msg>(messages)
+        val learned = if (prefs.memoryOn && prefs.autoMemory && ChatMemory.enabled(c, chatId)) Memo.learn(prefs, text) else emptyList()
+        val hist = ChatMemory.history(c, chatId, messages)
         Brain.handle(c, prefs, text, hist, { s ->
-            for (l in listeners) l.onNotice(s)
+            for (l in listeners) l.onNotice(L.tr(s))
         }) { answer ->
             deliver(text, answer, learned, byVoice)
         }
@@ -337,8 +338,9 @@ object Dialogue {
         }
         val mem = if (learned.isEmpty()) "" else "🧠 Запомнил: " + learned.joinToString("; ")
         val answer = if (mem.isEmpty()) answer0.ifBlank { "Команда не дала ответа. Попробуйте сказать иначе." } else if (answer0.isBlank()) mem else answer0 + "\n" + mem
-        messages.add(Msg("a", answer, System.currentTimeMillis()))
+        messages.add(Msg("a", L.tr(answer), System.currentTimeMillis()))
         persist()
+        if (!temporary) ChatMemory.update(ctx(), chatId, messages)
         // в «островке» не должно быть служебных меток картинок
         val shown = if (Imgs.hasImage(answer)) {
             val t = Imgs.strip(answer).replace("[картинка]", "").trim()
@@ -346,7 +348,7 @@ object Dialogue {
         } else answer
         for (l in listeners) {
             l.onChanged()
-            l.onAnswer(userText, shown)
+            l.onAnswer(userText, L.tr(shown))
         }
         finishTurn(answer, byVoice)
     }

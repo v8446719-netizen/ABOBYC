@@ -20,7 +20,7 @@ object Briefing {
             in 18..22 -> "🌆 Добрый вечер!"
             else -> "🌙 Доброй ночи!"
         }
-        val now = SimpleDateFormat("EEEE, d MMMM, HH:mm", Locale("ru")).format(Date())
+        val now = SimpleDateFormat("EEEE, d MMMM, HH:mm", L.locale()).format(Date())
         val battery = (ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
             .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val tip = when {

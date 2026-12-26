@@ -1,0 +1,25 @@
+Как включить уникальные ники (бесплатно, около 10 минут)
+
+1. Откройте https://console.firebase.google.com и войдите в Google-аккаунт.
+2. Create a project (Создать проект), любое имя, Google Analytics можно выключить.
+3. Слева: Build → Realtime Database → Create Database → регион Europe → режим Locked.
+4. Вкладка Rules: замените всё на это и нажмите Publish:
+
+{
+  "rules": {
+    "nicks": {
+      "$nick": {
+        ".read": true,
+        ".write": "!data.exists()",
+        ".validate": "newData.hasChildren(['o']) && $nick.length >= 3 && $nick.length <= 20"
+      }
+    }
+  }
+}
+
+5. На вкладке Data скопируйте адрес базы (вида https://....firebasedatabase.app).
+6. Пришлите этот адрес мне, или вставьте его сами в файл
+   app/src/main/java/com/abobyc/assistant/Nick.kt, строка: const val URL_BASE = ""
+
+Ограничения: занятый ник не освобождается при смене на другой. После удаления приложения
+ник остаётся занятым; вернуть его можно восстановлением из резервной копии.

@@ -315,7 +315,7 @@ object Speaker {
                 for (chunk in chunks(text)) {
                     if (my != gen) break
                     val gen2 = GenerationConfig(
-                        sid = st.sid, numSteps = 6, speed = userSpeed.coerceIn(0.6f, 1.6f),
+                        sid = st.sid, numSteps = when (Prefs(c).powerMode) { 0 -> 6; 2 -> 14; else -> 10 }, speed = userSpeed.coerceIn(0.6f, 1.6f),
                         extra = mapOf("lang" to if (isEnglish(chunk)) "en" else "ru")
                     )
                     val a = Neural.engine(c).generateWithConfigAndCallback(chunk, gen2) { _ -> if (my == gen) 1 else 0 }

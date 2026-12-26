@@ -104,6 +104,14 @@ fun Pages.islandStylePage(): View {
             prefs.islandScale = v / 100f
             apply()
         })
+        it.addView(sliderRow("Ширина", 60, 200, prefs.islandW, { v -> "$v%" }) { v ->
+            prefs.islandW = v
+            apply()
+        })
+        it.addView(sliderRow("Высота", 60, 200, prefs.islandH, { v -> "$v%" }) { v ->
+            prefs.islandH = v
+            apply()
+        })
         it.addView(sliderRow("Скругление", 0, 100, prefs.islandRadius, { v -> "$v%" }) { v ->
             prefs.islandRadius = v
             apply()
@@ -135,6 +143,21 @@ fun Pages.islandStylePage(): View {
                 prefs.resetIslandPos()
             }
             a.toast("Готово")
+        }
+    ))
+    col.addView(card(vbox().also {
+        it.addView(chipsRow("Боковая полоска", listOf("Нет", "Слева", "Справа"), prefs.islandDock.coerceIn(0, 2)) { v ->
+            prefs.islandDock = v
+            apply()
+        })
+    }))
+    col.addView(group(
+        toggleRow("island", "Полоска только на рабочем столе", "В приложениях останется обычный островок. Нужна служба доступности", prefs.islandDockDesk) {
+            prefs.islandDockDesk = it
+            apply()
+        },
+        toggleRow("message", "Показывать мои слова в островке", "Выключено — островок не пишет то, что вы говорите", prefs.islandWords) {
+            prefs.islandWords = it
         }
     ))
     col.addView(card(vbox().also {
@@ -288,7 +311,7 @@ fun Pages.voicePage(): View {
         Speaker.say("Сегодня хороший день. Температура плюс двадцать градусов, заряд батареи восемьдесят процентов.")
     }))
     col.addView(hintText(
-        "Нейроголоса работают без интернета и встроены в приложение. Хана, Рин и Кай — голоса в аниме-образе, а не голоса персонажей из конкретных аниме."
+        "Нейроголоса работают без интернета и встроены в приложение. Хана, Рин и Кай — оригинальные голоса, а не голоса персонажей из конкретных аниме."
     ))
     return col
 }

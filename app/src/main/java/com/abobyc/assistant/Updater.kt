@@ -151,7 +151,7 @@ class UpdateReceiver : BroadcastReceiver() {
                 PackageInstaller.STATUS_FAILURE_STORAGE -> "Не хватает места для установки"
                 else -> "Не установилось: " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: status.toString())
             }
-            Toast.makeText(context, why, Toast.LENGTH_LONG).show()
+            Toast.makeText(context, L.tr(why), Toast.LENGTH_LONG).show()
         }
     }
 }

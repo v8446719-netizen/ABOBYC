@@ -43,6 +43,7 @@ object Backup {
             val files = ArrayList<Pair<String, File>>()
             File(ctx.filesDir, "imgs").listFiles()?.forEach { files.add(Pair("imgs/" + it.name, it)) }
             if (UserBg.exists(ctx)) files.add(Pair("bg_user", UserBg.file(ctx)))
+            if (Avatar.file(ctx).exists()) files.add(Pair("avatar", Avatar.file(ctx)))
             for ((path, f) in files) {
                 if (!f.isFile) continue
                 z.putNextEntry(ZipEntry(path))
@@ -66,7 +67,7 @@ object Backup {
                 while (true) {
                     val e = z.nextEntry ?: break
                     val n = e.name
-                    val ok = n == "data.json" || n == "bg_user" ||
+                    val ok = n == "data.json" || n == "bg_user" || n == "avatar" ||
                         (n.startsWith("imgs/") && safeName.matches(n.removePrefix("imgs/")))
                     if (!ok) continue
                     File(tmp, n).outputStream().use { out ->
@@ -112,6 +113,8 @@ object Backup {
             File(tmp, "imgs").listFiles()?.forEach { it.copyTo(File(imgs, it.name), true) }
             val bg = File(tmp, "bg_user")
             if (bg.isFile) bg.copyTo(UserBg.file(ctx), true)
+            val av = File(tmp, "avatar")
+            if (av.isFile) av.copyTo(Avatar.file(ctx), true)
             val now = System.currentTimeMillis()
             for (r in Prefs(ctx).reminders()) if (r.at > now) Reminders.schedule(ctx, r)
             true
