@@ -221,7 +221,7 @@ object Ai {
         sb.append("TORCH n=1 вкл/0 выкл; ALARM n=часы n2=минуты; TIMER n=секунды; REMIND arg=текст n=через сколько секунд; ")
         sb.append("BRIGHT_SET n=0..100; VOL_SET n=0..100; SETTING arg=wifi|bt|data|air|saver|loc|nfc; DND n=1/0; ")
         sb.append("MEDIA arg=play|pause|next|prev; NAV arg=home|back|recents|notif|lock|shot; SCROLL arg=up|down; ")
-        sb.append("CLICK arg=текст кнопки на экране; TYPE arg=текст для ввода в открытое поле; SEND (нажать «Отправить»); ")
+        sb.append("Поиск в интернете, Яндексе или Google — всегда один шаг SEARCH, никогда не OPEN вместе с TYPE и SEND. CLICK arg=текст кнопки на экране; TYPE arg=текст для ввода в открытое поле; SEND (нажать «Отправить»); ")
         sb.append("PICK n=номер элемента списка сверху (первый чат = 1); CALL arg=имя или номер; SMS arg=кому arg2=текст; ")
         sb.append("MSG app=приложение (вк, телеграм, ватсап, смс или пусто — тогда то, что уже открыто) arg=кому (как назвал пользователь) arg2=текст сообщения; ")
         sb.append("AGENT arg=цель на экране для сложных задач из нескольких нажатий внутри приложения; ")

@@ -237,7 +237,7 @@ class IslandService : Service(), Dialogue.Listener {
             evaluate()
             // при выключенном экране проверяем реже, чтобы беречь батарею
             val on = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
-            h.postDelayed(this, if (on) 1200L else 5000L)
+            h.postDelayed(this, if (on) 2500L else 8000L)
         }
     }
 

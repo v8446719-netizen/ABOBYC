@@ -8,12 +8,12 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        ndk { abiFilters += listOf("arm64-v8a") }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         applicationId = "com.abobyc.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 82
-        versionName = "5.32"
+        versionCode = 83
+        versionName = "5.33"
     }
 
     signingConfigs {

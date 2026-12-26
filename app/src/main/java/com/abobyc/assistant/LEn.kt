@@ -492,6 +492,7 @@ ABOBYC · напоминание=>ABOBYC · reminder
 Ширина окна=>Window width
 Высота: строк текста=>Height: lines of text
 Островок=>Island
+Не нашёл браузер для поиска=>No browser found for search
 ⚡ Заряжается=>⚡ Charging
 ОК=>OK
 Орёл!=>Heads!

@@ -84,7 +84,7 @@ object Neural {
             unicodeIndexer = "$dir/unicode_indexer.bin",
             voiceStyle = "$dir/voice.bin"
         )
-        val cfg = OfflineTtsConfig(model = OfflineTtsModelConfig(supertonic = model, numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)))
+        val cfg = OfflineTtsConfig(model = OfflineTtsModelConfig(supertonic = model, numThreads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)))
         return OfflineTts(config = cfg).also { tts = it }
     }
 }
@@ -142,11 +142,19 @@ object Speaker {
         return out
     }
 
+    /** Мало памяти (до 4 ГБ): не делаем тяжёлую работу заранее. */
+    fun weak(c: Context): Boolean {
+        val info = android.app.ActivityManager.MemoryInfo()
+        (c.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(info)
+        return info.totalMem < 4500L * 1024 * 1024
+    }
+
     fun init(c: Context) {
         val a = c.applicationContext
         ctx = a
         Neural.app = a
-        if (Neural.byKey(Prefs(a).voiceKey) != null) Neural.warm(a)
+        // на слабом телефоне модель грузим только когда нужно что-то сказать
+        if (Neural.byKey(Prefs(a).voiceKey) != null && !weak(a)) Neural.warm(a)
         if (tts != null) return
         tts = TextToSpeech(a) { st ->
             if (st == TextToSpeech.SUCCESS) {
@@ -364,13 +372,13 @@ object Speaker {
     /** Заранее готовит пробные фразы, чтобы выбор и проверка голоса не заставляли ждать. */
     fun prepare(c: Context, phrases: List<String>) {
         val app = c.applicationContext
-        if (!Neural.has(app)) return
+        if (!Neural.has(app) || weak(app)) return
         val my = gen
         worker.execute {
             try {
                 val prefs = Prefs(app)
-                // сначала выбранный голос
-                for (st in Neural.styles.sortedByDescending { it.key == prefs.voiceKey }) {
+                // только выбранный голос: остальные не греют телефон зря
+                for (st in listOfNotNull(Neural.byKey(prefs.voiceKey))) {
                     for (p in phrases) {
                         for (chunk in quickStart(chunks(clean(L.tr(p))))) {
                             if (my != gen) return@execute

@@ -1,6 +1,8 @@
 package com.abobyc.assistant
 
 import android.content.Context
+import android.net.Uri
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.CountDownLatch
@@ -147,6 +149,15 @@ object Brain {
     }
 
     private fun work(ctx: Context, prefs: Prefs, raw: String, history: List<Msg>, say: (String) -> Unit): String {
+        // «найди … в Яндексе»: сразу открываем поиск, без ИИ и нажатий по экрану
+        WebFind.match(raw, prefs.appLang == 1)?.let { found ->
+            return try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(found.url())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "✓ Ищу: " + found.text
+            } catch (e: Exception) {
+                "✗ Не нашёл браузер для поиска"
+            }
+        }
         // режим «Только ИИ»: никаких встроенных шаблонов, всё решает модель
         if (prefs.aiOnly) {
             return if (prefs.ai) viaAi(ctx, prefs, raw, history, say)
