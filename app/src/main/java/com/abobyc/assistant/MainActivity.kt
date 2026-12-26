@@ -75,9 +75,11 @@ class MainActivity : Activity() {
         showTab(0)
         if (!prefs.welcomed) {
             Welcome.show(this) {
-                requestPerms()
                 showTab(tab)
+                openSetup()
             }
+        } else if (!prefs.setupShown && savedInstanceState == null) {
+            ui.postDelayed({ openSetup() }, 600L)
         }
         val now = System.currentTimeMillis()
         if (prefs.onboarded && now - prefs.lastUpdateCheck > 6L * 3600L * 1000L) {
@@ -91,6 +93,11 @@ class MainActivity : Activity() {
         }
         handleIntent(intent)
         if (savedInstanceState == null) handleShare(intent)
+    }
+
+    private fun openSetup() {
+        prefs.setupShown = true
+        push("Быстрая настройка") { pages.setupPage() }
     }
 
     private var sharedItem: Attach.Item? = null
@@ -137,6 +144,10 @@ class MainActivity : Activity() {
     }
 
     private fun handleIntent(i: Intent) {
+        if (i.getBooleanExtra("scan", false)) {
+            i.removeExtra("scan")
+            ui.postDelayed({ scanQr() }, 300L)
+        }
         if (i.getBooleanExtra("chat", false)) {
             i.removeExtra("chat")
             ui.postDelayed({
@@ -607,6 +618,29 @@ class MainActivity : Activity() {
     private var photoAsk = ""
 
     /** Камера → снимок сразу уходит на решение или проверку. */
+    /** Живой сканер: наводите камеру, ссылка открывается сама. */
+    fun scanQr() {
+        val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder().enableAutoZoom().build()
+        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { code -> openCode(code.rawValue.orEmpty().trim()) }
+            .addOnFailureListener { e ->
+                // без сервисов Google или пока модуль не скачался: распознаём по фото
+                Log.add("qr: " + e.message)
+                takePhoto(Scanner.ASK)
+            }
+    }
+
+    private fun openCode(text: String) {
+        if (text.isEmpty()) return
+        val link = text.startsWith("http://", true) || text.startsWith("https://", true) || text.startsWith("www.", true)
+        if (link && !text.contains(' ')) {
+            val url = if (text.startsWith("www.", true)) "https://$text" else text
+            toast(url.take(80))
+            if (Web.open(this, url)) return
+        }
+        confirmDialog("В коде", text.take(600), "Скопировать") { copyText(text) }
+    }
+
     private fun takePhoto(ask: String) {
         photoAsk = ask
         try {
@@ -1093,9 +1127,19 @@ class MainActivity : Activity() {
                     }
                 ))
                 box.addView(twoRow(
-                    attachBtn("image", "Сканер QR и текста") {
+                    attachBtn("image", "Сканер QR-кода") {
+                        dismiss()
+                        scanQr()
+                    },
+                    attachBtn("image", "Текст с фото") {
                         dismiss()
                         takePhoto(Scanner.ASK)
+                    }
+                ))
+                box.addView(twoRow(
+                    attachBtn("bulb", "Что я умею") {
+                        dismiss()
+                        Dialogue.submit("что ты умеешь", false)
                     },
                     attachBtn("sparkle", "Мини-игры") {
                         dismiss()

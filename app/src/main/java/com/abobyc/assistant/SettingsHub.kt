@@ -239,6 +239,12 @@ fun Pages.settingsItems(): List<SItem> {
             editNick { a.refreshTop() }
         }
     })
+    l.add(SItem(app, "Браузер", "Где открывать ссылки", "браузер яндекс хром ссылки сайт открывать") { pre ->
+        browserRow(pre)
+    })
+    l.add(SItem(app, "Поисковик", "Яндекс или Google", "поиск яндекс гугл google найти") { pre ->
+        searchRow(pre)
+    })
     l.add(SItem(app, "Город для погоды", "Используется для «какая погода»", "город погода место") { pre ->
         menuRow("globe", pre + "Город для погоды", if (prefs.city.isEmpty()) "Не задан" else prefs.city) {
             inputDialog("Город для погоды", "Например: Самара", prefs.city) {

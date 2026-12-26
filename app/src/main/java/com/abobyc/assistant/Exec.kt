@@ -373,15 +373,15 @@ object Exec {
             }
 
             "SEARCH" -> {
-                val q = URLEncoder.encode(a.arg, "UTF-8")
-                start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q")))
-                return Res(true, "Ищу: " + a.arg)
+                val engine = if (Prefs(ctx).searchGoogle) "google" else "yandex"
+                return if (Web.open(ctx, WebFind.Query(a.arg, engine).url())) Res(true, "Ищу: " + a.arg)
+                else Res(false, "Не нашёл браузер для поиска")
             }
 
             "URL" -> {
                 val u = if (a.arg.startsWith("http")) a.arg else "https://" + a.arg
-                start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(u)))
-                return Res(true, "Открываю " + a.arg)
+                return if (Web.open(ctx, u)) Res(true, "Открываю " + a.arg)
+                else Res(false, "Не нашёл браузер для поиска")
             }
 
             "TIME" -> return Res(true, "Сейчас " + SimpleDateFormat("HH:mm", L.locale()).format(Date()))

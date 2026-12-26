@@ -263,6 +263,19 @@ class Prefs(ctx: Context) {
         get() = int("answer_lines", 12).coerceIn(3, 25)
         set(v) = putI("answer_lines", v)
 
+    /** Пакет браузера для ссылок; пусто — как в телефоне. */
+    var browser: String
+        get() = str("browser", "")
+        set(v) = putS("browser", v)
+
+    var searchGoogle: Boolean
+        get() = bool("search_google", appLang == 1)
+        set(v) = putB("search_google", v)
+
+    var setupShown: Boolean
+        get() = bool("setup_shown", false)
+        set(v) = putB("setup_shown", v)
+
     var greetOnOpen: Boolean
         get() = bool("greet_on_open", false)
         set(v) = putB("greet_on_open", v)

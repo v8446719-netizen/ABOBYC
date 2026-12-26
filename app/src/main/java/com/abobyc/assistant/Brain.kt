@@ -1,7 +1,6 @@
 package com.abobyc.assistant
 
 import android.content.Context
-import android.net.Uri
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
@@ -151,13 +150,12 @@ object Brain {
     private fun work(ctx: Context, prefs: Prefs, raw: String, history: List<Msg>, say: (String) -> Unit): String {
         AbobycAccess.inst?.boost()
         // «найди … в Яндексе»: сразу открываем поиск, без ИИ и нажатий по экрану
-        WebFind.match(raw, prefs.appLang == 1)?.let { found ->
-            return try {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(found.url())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                "✓ Ищу: " + found.text
-            } catch (e: Exception) {
-                "✗ Не нашёл браузер для поиска"
-            }
+        WebFind.match(raw, prefs.searchGoogle)?.let { found ->
+            return if (Web.open(ctx, found.url())) "✓ Ищу: " + found.text else "✗ Не нашёл браузер для поиска"
+        }
+        if (Regex("^(?:с|от|про)?сканируй\\s+(?:мне\\s+)?(?:qr|кюар|куар|код)|^(?:открой|включи|запусти)\\s+сканер|^считай\\s+(?:qr|кюар|куар)", RegexOption.IGNORE_CASE).containsMatchIn(raw.trim())) {
+            ctx.startActivity(Intent(ctx, MainActivity::class.java).putExtra("scan", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return "✓ Открываю сканер"
         }
         // режим «Только ИИ»: никаких встроенных шаблонов, всё решает модель
         if (prefs.aiOnly) {

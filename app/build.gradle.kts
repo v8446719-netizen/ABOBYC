@@ -12,8 +12,8 @@ android {
         applicationId = "com.abobyc.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 85
-        versionName = "5.35"
+        versionCode = 86
+        versionName = "5.36"
     }
 
     signingConfigs {
@@ -49,6 +49,8 @@ android {
 
 dependencies {
     implementation(files("libs/sherpa-onnx.aar"))
+    // живой сканер QR без разрешения на камеру
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // чтение QR-кодов
     implementation("com.google.zxing:core:3.5.3")
     // встроенный ИИ на телефоне

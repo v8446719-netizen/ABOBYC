@@ -160,11 +160,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
                 restartIsland()
             },
             valueRow("shield", "Доступ к микрофону", if (micOk) "Выдан" else "Не выдан") { a.requestPerms() },
-            toggleRow("wave", "Продолжать голосовой ввод", "После ответа снова слушает команду", prefs.continueVoice) { prefs.continueVoice = it },
-            toggleRow("volume", "Озвучивать ответы", "Голос выбирается в Профиль → Настройки", prefs.speak) { prefs.speak = it },
-            menuRow("play", "Проверить голос", "Произнесёт короткую фразу") {
-                Speaker.preview(a, Persona.greet(prefs.name))
-            }
+            toggleRow("wave", "Продолжать голосовой ввод", "После ответа снова слушает команду", prefs.continueVoice) { prefs.continueVoice = it }
         ))
 
         col.addView(sectionLabel("Управление телефоном"))
@@ -178,8 +174,6 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
 
         col.addView(sectionLabel("Инструменты"))
         col.addView(group(
-            menuRow("layers", "Сценарии", "Наборы команд в один клик") { a.showTab(3) },
-            menuRow("shield", "Разрешения Android", null) { a.push("Разрешения Android") { permsPage() } },
             menuRow("book", "Как управлять экраном", "Примеры команд") { a.push("Как управлять экраном") { screenHelpPage() } }
         ))
         return col
@@ -424,6 +418,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         ))
 
         col.addView(group(
+            menuRow("check", "Быстрая настройка", "Разрешения, ИИ, браузер") { a.push("Быстрая настройка") { setupPage() } },
             menuRow("bell", "Напоминания", "Созданные голосом") { a.push("Напоминания") { remindersPage() } },
             menuRow("sliders", "Настройки", "Все настройки по разделам и поиск") { a.push("Настройки") { settingsPage() } }
         ))
