@@ -73,7 +73,13 @@ object AvatarEditor {
         val prefs = Prefs(a)
         val screen = a.resources.displayMetrics
         val side = (minOf(screen.widthPixels, screen.heightPixels) * 0.86f).toInt()
-        val box = Avatar.cropBox(a, Crop.parse(prefs.avatarCrop), side) ?: return
+        val fresh = Avatar.pending(a)
+        val box = Avatar.cropBox(a, Crop(), side, fresh)
+        if (box == null) {
+            fresh.delete()
+            a.toast("Не удалось открыть картинку")
+            return
+        }
         box.clipChildren = false
 
         val d = Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
@@ -110,6 +116,7 @@ object AvatarEditor {
         val ok = LinearLayout.LayoutParams(0, a.dp(48), 1f)
         ok.leftMargin = a.dp(6)
         row.addView(button("Готово", Color.BLACK) {
+            fresh.copyTo(Avatar.file(a), true)
             prefs.avatarCrop = box.crop.save()
             d.dismiss()
             done()
@@ -120,6 +127,7 @@ object AvatarEditor {
         root.addView(bottom, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
         d.setContentView(root)
+        d.setOnDismissListener { fresh.delete() }
         d.show()
     }
 }

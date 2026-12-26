@@ -407,10 +407,8 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         av.press()
         u.addView(av, LinearLayout.LayoutParams(dp(64), dp(64)))
         val tc = vbox()
-        // одна крупная строка: ник; без ника — имя и подсказка
-        val nick = Nick.shown(prefs)
-        tc.addView(tv(nick.ifEmpty { prefs.name.ifEmpty { "Пользователь" } }, 22f, C.TEXT, true))
-        if (nick.isEmpty()) tc.addView(tv("Нажмите карандаш, чтобы придумать ник", 13f, C.SUB))
+        tc.addView(tv(prefs.name.ifEmpty { "Пользователь" }, 22f, C.TEXT, true))
+        if (prefs.nick.isEmpty()) tc.addView(tv("Нажмите карандаш, чтобы придумать ник", 13f, C.SUB))
         val tl = LinearLayout.LayoutParams(0, WRAP, 1f)
         tl.leftMargin = dp(16)
         u.addView(tc, tl)
@@ -442,22 +440,16 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
     }
 
     private fun editProfile() {
-        val items = arrayListOf("Ник", "Фото или видео на аватарку", "Имя")
-        if (Avatar.file(a).exists()) items.add("Подвинуть аватарку")
-        choiceDialog("Изменить профиль", items, -1) { i ->
-            when (i) {
-                0 -> inputDialog("Ваш ник", "Например: abobus", Nick.shown(prefs)) { wanted ->
-                    if (wanted.isNotEmpty()) Nick.claim(a, wanted) { r ->
-                        a.toast(Nick.message(r))
-                        a.refreshTab()
-                    }
-                }
-                1 -> pickAvatar()
-                2 -> inputDialog("Как к вам обращаться?", "Ваше имя", prefs.name) {
-                    prefs.name = it
-                    a.refreshTab()
-                }
-                else -> AvatarEditor.show(a) { a.refreshTab() }
+        choiceDialog("Изменить профиль", listOf("Ник", "Фото или видео на аватарку"), -1) { i ->
+            if (i == 0) editNick { a.refreshTab() } else pickAvatar()
+        }
+    }
+
+    fun editNick(done: () -> Unit) {
+        inputDialog("Ваш ник", "Например: abobus", prefs.name) { wanted ->
+            if (wanted.isNotEmpty()) Nick.claim(a, wanted) { r ->
+                a.toast(Nick.message(r))
+                done()
             }
         }
     }

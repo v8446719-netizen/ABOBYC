@@ -63,13 +63,11 @@ object Welcome {
             col.addView(et, l)
             return et
         }
-        val name = input("Ваше имя", prefs.name)
-        val city = input("Ваш город", prefs.city)
-        val nick = input("Придумайте ник (можно позже)", prefs.nick)
+        val nick = input("Ваш ник", prefs.name)
         nick.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val city = input("Ваш город", prefs.city)
 
         fun finish() {
-            prefs.name = name.text.toString().trim()
             prefs.city = city.text.toString().trim()
             prefs.welcomed = true
             prefs.onboarded = true
@@ -77,13 +75,15 @@ object Welcome {
             done()
         }
         val start = a.pillBtn("Начать", "sparkle") {
-            val wanted = Nick.normalize(nick.text.toString())
-            if (wanted.isEmpty() || wanted == prefs.nick) {
+            val wanted = nick.text.toString().trim()
+            if (wanted.isEmpty() || Nick.normalize(wanted) == prefs.nick) {
                 finish()
             } else {
                 Nick.claim(a, wanted) { r ->
                     a.toast(Nick.message(r))
-                    // занятый или неправильный ник нужно поменять; без сети пускаем дальше
+                    // без сети запоминаем как имя, ник можно занять позже
+                    if (r == Nick.Result.OFFLINE) prefs.name = wanted
+                    // занятый или неправильный ник нужно поменять
                     if (r != Nick.Result.TAKEN && r != Nick.Result.BAD && d.isShowing) finish()
                 }
             }

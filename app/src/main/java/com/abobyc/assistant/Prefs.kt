@@ -37,8 +37,14 @@ class Prefs(ctx: Context) {
     }
 
     // ---------- профиль ----------
+    /** Имя и ник это одно и то же: если ник есть, приложение называет человека по нему. */
     var name: String
-        get() = str("name", "")
+        get() {
+            val n = nick
+            if (n.isEmpty()) return str("name", "")
+            return listOf(nickShown, str("name", "")).map { it.trim().removePrefix("@") }
+                .firstOrNull { Nick.normalize(it) == n } ?: n
+        }
         set(v) = putS("name", v)
 
     var onboarded: Boolean

@@ -234,12 +234,9 @@ fun Pages.settingsItems(): List<SItem> {
     })
 
     val app = "Приложение"
-    l.add(SItem(app, "Как к вам обращаться", "Имя для приветствия", "имя обращение называть") { pre ->
-        menuRow("user", pre + "Как к вам обращаться", if (prefs.name.isEmpty()) "Не задано" else prefs.name) {
-            inputDialog("Как к вам обращаться", "Имя", prefs.name) {
-                prefs.name = it
-                a.refreshTop()
-            }
+    l.add(SItem(app, "Ваш ник", "Так приложение вас называет", "имя ник обращение называть") { pre ->
+        menuRow("user", pre + "Ваш ник", if (prefs.name.isEmpty()) "Не задано" else prefs.name) {
+            editNick { a.refreshTop() }
         }
     })
     l.add(SItem(app, "Город для погоды", "Используется для «какая погода»", "город погода место") { pre ->

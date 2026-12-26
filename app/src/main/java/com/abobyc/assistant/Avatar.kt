@@ -1,6 +1,7 @@
 package com.abobyc.assistant
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Outline
@@ -108,7 +109,10 @@ object Avatar {
         }
     }
 
-    fun save(ctx: Context, uri: Uri): Boolean {
+    /** Выбранный, но ещё не подтверждённый файл. */
+    fun pending(ctx: Context): File = File(ctx.filesDir, "avatar.new")
+
+    private fun save(ctx: Context, uri: Uri): Boolean {
         val tmp = File(ctx.cacheDir, "avatar.tmp")
         return try {
             var total = 0L
@@ -126,8 +130,9 @@ object Avatar {
             }
             val m = probe(tmp) ?: throw IllegalStateException("not media")
             if (!m.video && total > IMAGE_LIMIT) throw IllegalStateException("too big")
-            tmp.copyTo(file(ctx), true)
-            Prefs(ctx).avatarCrop = ""
+            // видео, из которого не достать ни одного кадра, телефон показать не сможет
+            if (m.video && poster(tmp, m.w, m.h, 100) == null) throw IllegalStateException("codec")
+            tmp.copyTo(pending(ctx), true)
             true
         } catch (e: Throwable) {
             false
@@ -145,10 +150,9 @@ object Avatar {
                 a.runOnUiThread {
                     if (a.isFinishing || a.isDestroyed) return@runOnUiThread
                     if (ok) {
-                        done()
                         AvatarEditor.show(a, done)
                     } else {
-                        a.toast("Не удалось открыть: фото до 15 МБ, видео до 80 МБ")
+                        a.toast("Не удалось открыть: фото до 15 МБ, видео до 80 МБ, лучше MP4")
                     }
                 }
             }.start()
@@ -156,12 +160,20 @@ object Avatar {
     }
 
     /** Окошко с картинкой или видео по кадру; null, если своей аватарки нет. */
-    fun cropBox(ctx: Context, crop: Crop, side: Int): CropBox? = try {
-        val f = file(ctx)
+    fun cropBox(ctx: Context, crop: Crop, side: Int, f: File = file(ctx)): CropBox? = try {
         val m = if (f.exists()) probe(f) else null
         when {
             m == null -> null
-            m.video -> CropBox(ctx, crop, m.w, m.h).also { it.addView(video(ctx, f)) }
+            m.video -> CropBox(ctx, crop, m.w, m.h).also { box ->
+                // первый кадр лежит под видео: пока оно загружается или не играет, кружок не серый
+                poster(f, m.w, m.h, side)?.let { frame ->
+                    val still = ImageView(ctx)
+                    still.scaleType = ImageView.ScaleType.FIT_XY
+                    still.setImageBitmap(frame)
+                    box.addView(still)
+                }
+                box.addView(video(ctx, f))
+            }
             else -> image(ctx, f, side)?.let { (view, d) ->
                 // у повёрнутых фото стороны берём из раскодированной картинки
                 val w = if (d.intrinsicWidth > 0) d.intrinsicWidth else m.w
@@ -215,9 +227,30 @@ object Avatar {
         return Pair(img, d)
     }
 
+    private fun poster(f: File, w: Int, h: Int, side: Int): Bitmap? {
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(f.path)
+            val k = minOf(1f, side * 2f / minOf(w, h))
+            if (Build.VERSION.SDK_INT >= 27) {
+                r.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, (w * k).toInt(), (h * k).toInt())
+            } else {
+                r.getFrameAtTime(0L)
+            }
+        } catch (e: Throwable) {
+            null
+        } finally {
+            try {
+                r.release()
+            } catch (e: Throwable) {
+            }
+        }
+    }
+
     /** Видео по кругу без звука; плеер освобождается, когда окошко убрано с экрана. */
     private fun video(ctx: Context, f: File): TextureView {
         val t = TextureView(ctx)
+        t.isOpaque = false
         t.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             private var player: MediaPlayer? = null
             private var surface: Surface? = null
@@ -241,6 +274,11 @@ object Avatar {
                     p.setVolume(0f, 0f)
                     p.isLooping = true
                     p.setOnPreparedListener { it.start() }
+                    p.setOnErrorListener { _, what, extra ->
+                        Log.add("аватарка: видео не играет " + what + "/" + extra)
+                        t.visibility = View.INVISIBLE
+                        true
+                    }
                     p.prepareAsync()
                 } catch (e: Throwable) {
                     release()
