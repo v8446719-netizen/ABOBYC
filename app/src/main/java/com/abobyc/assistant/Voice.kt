@@ -23,20 +23,50 @@ import android.speech.SpeechRecognizer
  */
 class Voice(private val ctx: Context, private val cb: Callback) {
     /** Чужой сервис распознавания (лучше Google). Наш собственный — заглушка для цифрового помощника. */
-    private var other: android.content.ComponentName? = null
-
-    private fun otherRecognizer(): android.content.ComponentName? {
-        other?.let { return it }
+    /** Все сервисы распознавания на телефоне, лучший первым. */
+    private fun recognizers(): List<android.content.ComponentName> {
         val found = app.packageManager
             .queryIntentServices(Intent(android.speech.RecognitionService.SERVICE_INTERFACE), 0)
             .map { it.serviceInfo }
             .filter { it.packageName != app.packageName }
-        val best = found.firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }
-            ?: found.firstOrNull { it.packageName.startsWith("com.google.") }
-            ?: found.firstOrNull()
-        return best?.let { android.content.ComponentName(it.packageName, it.name) }.also { other = it }
+        return found.sortedBy {
+            when {
+                it.packageName == "com.google.android.googlequicksearchbox" -> 0
+                it.packageName.startsWith("com.google.") -> 1
+                else -> 2
+            }
+        }.map { android.content.ComponentName(it.packageName, it.name) }
     }
 
+    /** На разных телефонах работает разное: что сломалось, то в этот запуск больше не берём. */
+    companion object {
+        private var localBroken = false
+        private var picked = 0
+    }
+
+    private var usingLocal = false
+    private var faults = 0
+    private var switched = 0
+    private var localMisses = 0
+
+    /** Пробует другой способ распознавания. false, если пробовать больше нечего. */
+    private fun another(error: Int): Boolean {
+        if (usingLocal) {
+            localBroken = true
+            Log.add("слух: на устройстве не работает (" + error + "), перехожу на обычное")
+        } else {
+            val count = recognizers().size
+            if (count < 2 || switched >= count - 1) return false
+            switched++
+            picked++
+            Log.add("слух: пробую другой сервис распознавания (" + error + ")")
+        }
+        main.postDelayed({ begin() }, 250L)
+        return true
+    }
+
+    /** Некоторые телефоны не сообщают громкость: тогда по ней ничего не отбрасываем. */
+    private fun hasLevels(): Boolean = frames > 8 && peak - floor > 1f
 
     interface Callback {
         fun onState(listening: Boolean)
@@ -122,6 +152,9 @@ class Voice(private val ctx: Context, private val cb: Callback) {
             return
         }
         stopRecognizer()
+        faults = 0
+        switched = 0
+        localMisses = 0
         active = true
         wakeMode = wake
         announced = false
@@ -199,11 +232,14 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         }
         val myGen = ++gen
         mute()
+        usingLocal = Build.VERSION.SDK_INT >= 31 && prefs.onDevice && !localBroken &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(app)
         val r: SpeechRecognizer = try {
-            if (Build.VERSION.SDK_INT >= 31 && prefs.onDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
+            if (Build.VERSION.SDK_INT >= 31 && usingLocal) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
             } else {
-                val other = otherRecognizer()
+                val all = recognizers()
+                val other = if (all.isEmpty()) null else all[picked % all.size]
                 if (other != null) SpeechRecognizer.createSpeechRecognizer(app, other)
                 else SpeechRecognizer.createSpeechRecognizer(app)
             }
@@ -295,7 +331,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
                 if (myGen != gen) return
                 val l = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if (l != null && l.isNotEmpty() && l[0].isNotBlank()) {
-                    if (level >= 3 && loudFrames < 2) return
+                    if (level >= 3 && hasLevels() && loudFrames < 2) return
                     spoke = true
                     if (!wakeMode && l[0] != lastPartial) {
                         lastPartial = l[0]
@@ -319,7 +355,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
             i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(vocab.filter { it.length <= 40 }.take(100)))
         }
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
-        if (prefs.onDevice) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        if (usingLocal) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         val sil = prefs.endSilenceMs.coerceIn(700, 3000).toLong()
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, sil)
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, (sil * 0.8f).toLong())
@@ -339,6 +375,9 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         if (level <= 0) return null
         val lv = level.coerceIn(0, 4)
         val words = t.trim().split(Regex("\\s+")).size
+        // целая фраза — это команда; фильтр нужен от случайных одиночных слов
+        if (words >= 2 && (conf !in 0f..1f || conf >= 0.2f)) return null
+        if (!hasLevels()) return null
         if (loudFrames < needFrames[lv]) return "тихо или коротко"
         if (peak - floor < margin[lv]) return "голос не выше фона"
         val vp = prefs.voicePeak
@@ -371,6 +410,17 @@ class Voice(private val ctx: Context, private val cb: Callback) {
     }
 
     private fun handleError(error: Int) {
+        val nothing = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+        // на устройстве без скачанного языка распознавание молча ничего не слышит
+        if (usingLocal && (!nothing || (loudFrames >= 3 && ++localMisses >= 2))) {
+            if (another(error)) return
+        }
+        // сервис не запускается или ему нельзя микрофон: пробуем следующий
+        if (!usingLocal && (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == 12 || error == 13 ||
+                ((error == SpeechRecognizer.ERROR_CLIENT || error == 10 || error == 11) && ++faults >= 2))) {
+            faults = 0
+            if (another(error)) return
+        }
         when (error) {
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> retryOrFinish()
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT, 11 -> {
@@ -380,7 +430,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
                     fail("Служба речи занята, нажмите ещё раз")
                 }
             }
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail("Нет разрешения на микрофон")
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail("Дайте приложению Google разрешение на микрофон (Настройки → Приложения → Google)")
             12, 13 -> fail("Русский язык для распознавания недоступен: обновите приложение Google")
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
                 fail("Нет сети для распознавания речи. Включите офлайн-распознавание в настройках")

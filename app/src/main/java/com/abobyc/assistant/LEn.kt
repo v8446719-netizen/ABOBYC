@@ -493,6 +493,7 @@ ABOBYC · напоминание=>ABOBYC · reminder
 Высота: строк текста=>Height: lines of text
 Островок=>Island
 Не нашёл браузер для поиска=>No browser found for search
+Дайте приложению Google разрешение на микрофон (Настройки → Приложения → Google)=>Allow the Google app to use the microphone (Settings → Apps → Google)
 ⚡ Заряжается=>⚡ Charging
 ОК=>OK
 Орёл!=>Heads!
