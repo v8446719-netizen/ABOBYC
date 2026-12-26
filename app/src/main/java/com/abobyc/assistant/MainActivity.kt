@@ -699,32 +699,7 @@ class MainActivity : Activity() {
         else -> 14f
     }
 
-    private fun attachBtn(icon: String, label: String, onClick: () -> Unit): View {
-        val r = LinearLayout(this)
-        r.orientation = LinearLayout.HORIZONTAL
-        r.gravity = Gravity.CENTER
-        r.setPadding(dp(10), dp(14), dp(10), dp(14))
-        r.background = LiquidBg(dp(24).toFloat(), true)
-        val il = LinearLayout.LayoutParams(dp(20), dp(20))
-        il.rightMargin = dp(8)
-        r.addView(IconView(this, icon, C.TEXT), il)
-        r.addView(tv(label, 14.5f, C.TEXT, true))
-        r.setOnClickListener { onClick() }
-        r.press()
-        return r
-    }
 
-    private fun twoRow(a: View, b: View): LinearLayout {
-        val r = LinearLayout(this)
-        r.orientation = LinearLayout.HORIZONTAL
-        val l1 = LinearLayout.LayoutParams(0, WRAP, 1f)
-        l1.rightMargin = dp(5)
-        val l2 = LinearLayout.LayoutParams(0, WRAP, 1f)
-        l2.leftMargin = dp(5)
-        r.addView(a, l1)
-        r.addView(b, l2)
-        return r
-    }
 
     private fun saveImg(path: String) {
         val u = Imgs.saveToGallery(this, path)
@@ -1087,80 +1062,99 @@ class MainActivity : Activity() {
             }.start()
         }
 
+        fun pickAttach(type: String) {
+            pickContent(type) { u ->
+                if (u != null) loadAttach(u) { a ->
+                    attach = a
+                    renderAttach()
+                }
+            }
+        }
+
+        fun showMoreSheet() {
+            sheet("Ещё") { box, dismiss ->
+                fun section(title: String, rows: List<Pair<String, () -> Unit>>) {
+                    val h = tv(title, 12f, C.SUB, true)
+                    h.setPadding(dp(4), dp(10), 0, dp(2))
+                    box.addView(h)
+                    for ((label, action) in rows) {
+                        val r = tv(label, 15f, C.TEXT)
+                        r.setPadding(dp(4), dp(10), dp(4), dp(10))
+                        r.setOnClickListener {
+                            dismiss()
+                            action()
+                        }
+                        box.addView(r)
+                    }
+                }
+                section("Учёба", listOf<Pair<String, () -> Unit>>(
+                    "Проверить решение" to { takePhoto(Study.CHECK) },
+                    "Фото расписания" to { takePhoto(Study.SCHEDULE) },
+                    "Расписание на завтра" to { Dialogue.submit("расписание на завтра", false) },
+                    "Текст с фото" to { takePhoto(Scanner.ASK) }
+                ))
+                section("Текст в поле ввода", listOf<Pair<String, () -> Unit>>(
+                    "Исправить текст" to { transformInput("fix", "") },
+                    "На английский" to { transformInput("translate", "английский") }
+                ))
+                section("Чат", listOf<Pair<String, () -> Unit>>(
+                    "Новый чат" to { Dialogue.newChat(false) },
+                    "Временный чат (не сохраняется)" to { Dialogue.newChat(true) },
+                    "Что на экране?" to {
+                        toast("Откройте нужное приложение — смотрю через 5 секунд")
+                        moveTaskToBack(true)
+                        Dialogue.submit("что на экране", false)
+                    },
+                    "Мини-игры" to { Dialogue.submit("во что поиграть", false) },
+                    "Что я умею" to { Dialogue.submit("что ты умеешь", false) }
+                ))
+            }
+        }
+
         fun showAttachSheet() {
             sheet("Прикрепить") { box, dismiss ->
-                box.addView(twoRow(
-                    attachBtn("image", "Фото") {
+                fun tile(icon: String, label: String, action: () -> Unit): View {
+                    val t = LinearLayout(this)
+                    t.orientation = LinearLayout.VERTICAL
+                    t.gravity = Gravity.CENTER
+                    t.setPadding(dp(4), dp(14), dp(4), dp(12))
+                    t.background = LiquidBg(dp(20).toFloat(), true)
+                    val il = LinearLayout.LayoutParams(dp(24), dp(24))
+                    il.bottomMargin = dp(6)
+                    t.addView(IconView(this, icon, C.TEXT), il)
+                    val l = tv(label, 13f, C.TEXT, true)
+                    l.gravity = Gravity.CENTER
+                    l.maxLines = 1
+                    t.addView(l)
+                    t.setOnClickListener {
                         dismiss()
-                        pickContent("image/*") { u ->
-                            if (u != null) loadAttach(u) { a ->
-                                attach = a
-                                renderAttach()
-                            }
-                        }
-                    },
-                    attachBtn("file", "Файл") {
-                        dismiss()
-                        pickContent("*/*") { u ->
-                            if (u != null) loadAttach(u) { a ->
-                                attach = a
-                                renderAttach()
-                            }
-                        }
+                        action()
                     }
-                ))
-                box.addView(twoRow(
-                    attachBtn("image", "Фото задачи") {
-                        dismiss()
-                        takePhoto(Study.SOLVE)
-                    },
-                    attachBtn("check", "Проверить решение") {
-                        dismiss()
-                        takePhoto(Study.CHECK)
+                    t.press()
+                    return t
+                }
+                fun tiles(vararg views: View) {
+                    val r = LinearLayout(this)
+                    for (v in views) {
+                        val lp = LinearLayout.LayoutParams(0, WRAP, 1f)
+                        lp.setMargins(dp(4), dp(4), dp(4), dp(4))
+                        r.addView(v, lp)
                     }
-                ))
-                box.addView(twoRow(
-                    attachBtn("image", "Фото расписания") {
-                        dismiss()
-                        takePhoto(Study.SCHEDULE)
-                    },
-                    attachBtn("check", "Расписание на завтра") {
-                        dismiss()
-                        Dialogue.submit("расписание на завтра", false)
-                    }
-                ))
-                box.addView(twoRow(
-                    attachBtn("image", "Сканер QR-кода") {
-                        dismiss()
-                        scanQr()
-                    },
-                    attachBtn("image", "Текст с фото") {
-                        dismiss()
-                        takePhoto(Scanner.ASK)
-                    }
-                ))
-                box.addView(twoRow(
-                    attachBtn("bulb", "Что я умею") {
-                        dismiss()
-                        Dialogue.submit("что ты умеешь", false)
-                    },
-                    attachBtn("sparkle", "Мини-игры") {
-                        dismiss()
-                        Dialogue.submit("во что поиграть", false)
-                    }
-                ))
-                val l2 = tv("Создать", 12f, C.SUB, true)
-                l2.setPadding(dp(4), dp(14), 0, dp(6))
-                box.addView(l2)
-                box.addView(twoRow(
-                    attachBtn("sparkle", "Нарисовать") {
-                        dismiss()
+                    box.addView(r)
+                }
+                tiles(
+                    tile("image", "Фото") { pickAttach("image/*") },
+                    tile("file", "Файл") { pickAttach("*/*") },
+                    tile("eye", "QR-код") { scanQr() }
+                )
+                tiles(
+                    tile("book", "Задача") { takePhoto(Study.SOLVE) },
+                    tile("sparkle", "Нарисовать") {
                         inputDialog("Что нарисовать?", "Например: кот-космонавт на Луне", "", true, "Нарисовать") { t ->
                             if (t.isNotEmpty()) Dialogue.submit("нарисуй " + t, false)
                         }
                     },
-                    attachBtn("pencil", "Изменить фото") {
-                        dismiss()
+                    tile("pencil", "Изменить") {
                         pickContent("image/*") { u ->
                             if (u != null) loadAttach(u) { a ->
                                 inputDialog("Что изменить?", "Например: сделай небо розовым", "", true, "Изменить") { t ->
@@ -1169,42 +1163,16 @@ class MainActivity : Activity() {
                             }
                         }
                     }
-                ))
-                val l4 = tv("Текст в поле ввода", 12f, C.SUB, true)
-                l4.setPadding(dp(4), dp(14), 0, dp(6))
-                box.addView(l4)
-                box.addView(twoRow(
-                    attachBtn("check", "Исправить текст") {
-                        dismiss()
-                        transformInput("fix", "")
-                    },
-                    attachBtn("globe", "На английский") {
-                        dismiss()
-                        transformInput("translate", "английский")
-                    }
-                ))
-                val l3 = tv("Ещё", 12f, C.SUB, true)
-                l3.setPadding(dp(4), dp(14), 0, dp(2))
-                box.addView(l3)
-                val more = listOf("Новый чат", "Временный чат (не сохраняется)", "Что на экране?")
-                for ((idx, label) in more.withIndex()) {
-                    val r = tv(label, 14.5f, C.TEXT)
-                    r.setPadding(dp(4), dp(10), dp(4), dp(10))
-                    r.setOnClickListener {
-                        dismiss()
-                        when (idx) {
-                            0 -> Dialogue.newChat(false)
-                            1 -> Dialogue.newChat(true)
-                            else -> {
-                                toast("Откройте нужное приложение — смотрю через 5 секунд")
-                                moveTaskToBack(true)
-                                Dialogue.submit("что на экране", false)
-                            }
-                        }
-                    }
-                    box.addView(r)
+                )
+                val more = tv("Ещё…", 15f, C.TEXT, true)
+                more.gravity = Gravity.CENTER
+                more.setPadding(0, dp(14), 0, dp(10))
+                more.setOnClickListener {
+                    dismiss()
+                    showMoreSheet()
                 }
-                box.addView(hintText("Для ответа вложение отправляется ИИ-сервису. Файл приложение не сохраняет; копия фото остаётся только в этом чате на телефоне."))
+                box.addView(more)
+                box.addView(hintText("Для ответа вложение отправляется ИИ-сервису."))
             }
         }
 

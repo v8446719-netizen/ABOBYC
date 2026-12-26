@@ -181,57 +181,11 @@ object Speaker {
         abandonFocus()
     }
 
-    /** true, если в тексте латинских букв больше, чем русских. */
-    private fun isEnglish(t: String): Boolean {
-        var latin = 0
-        var cyrillic = 0
-        for (ch in t) {
-            if (ch in 'a'..'z' || ch in 'A'..'Z') latin++
-            else if (ch in 'а'..'я' || ch in 'А'..'Я' || ch == 'ё' || ch == 'Ё') cyrillic++
-        }
-        return latin > cyrillic
-    }
+    private fun isEnglish(t: String): Boolean = SpeechText.isEnglish(t)
 
-    /** Приводит текст к тому, что удобно произносить. */
-    fun clean(text: String): String {
-        var t = text
-        val en = isEnglish(text.replace(Regex("https?://\\S+"), " "))
-        t = t.replace(Regex("https?://\\S+"), if (en) " link " else " ссылка ")
-        t = t.replace("**", "").replace("`", "")
-        t = t.replace(Regex("[✓✗⚠🗑🪙🎲🌅☀️🌆🌙📅🔋🔌😴✨•]"), " ")
-        t = t.replace(Regex("[\\p{So}\\p{Cs}\\uFE0F]"), " ")
-        t = t.replace(Regex("(?<![\\d])\\+(\\d)"), if (en) "plus $1" else "плюс $1")
-        t = t.replace(Regex("(?<![\\w])-(\\d)"), if (en) "minus $1" else "минус $1")
-        t = t.replace("°", if (en) " degrees" else " градусов").replace("%", if (en) " percent" else " процентов")
-            .replace("м/с", " метров в секунду")
-        // на тире голос надолго замолкал
-        t = t.replace(Regex("\\s+[-–—]+\\s+|[–—]"), " ")
-        t = t.replace(Regex("\\s*\\n+\\s*"), ". ").replace(Regex("\\.{2,}"), ".").replace(Regex("\\s+"), " ")
-        t = t.replace(Regex("\\.\\s*\\."), ".")
-        return t.trim().take(900)
-    }
+    fun clean(text: String): String = SpeechText.clean(text)
 
-    /** Делит на фразы: первая короткая — чтобы голос начал говорить как можно раньше. */
-    private fun chunks(t: String): List<String> {
-        val raw = t.split(Regex("(?<=[.!?…])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
-        val out = ArrayList<String>()
-        for (r in raw) {
-            if (r.length <= 220) {
-                out.add(r)
-            } else {
-                var cur = StringBuilder()
-                for (p in r.split(Regex("(?<=[,;:])\\s+"))) {
-                    if (cur.length + p.length > 200 && cur.isNotEmpty()) {
-                        out.add(cur.toString().trim())
-                        cur = StringBuilder()
-                    }
-                    cur.append(p).append(' ')
-                }
-                if (cur.isNotBlank()) out.add(cur.toString().trim())
-            }
-        }
-        return out
-    }
+    private fun chunks(t: String): List<String> = SpeechText.chunks(t)
 
     private fun requestFocus(c: Context) {
         try {
@@ -317,21 +271,12 @@ object Speaker {
         }
     }
 
-    /** Первую длинную фразу делим по запятой, чтобы голос начал говорить раньше. */
-    private fun quickStart(list: List<String>): List<String> {
-        val first = list.firstOrNull() ?: return list
-        if (first.length < 40) return list
-        val cut = first.indexOf(", ", 10)
-        if (cut < 0 || cut > first.length - 8) return list
-        return listOf(first.substring(0, cut + 1), first.substring(cut + 2)) + list.drop(1)
-    }
-
     /** Готовит звук фразы. Короткие фразы запоминаются и во второй раз звучат сразу. */
     private fun synth(c: Context, st: Neural.Style, chunk: String, userSpeed: Float, my: Int): Pair<FloatArray, Int>? {
         val steps = when (Prefs(c).powerMode) { 0 -> 3; 2 -> 6; else -> 4 }
         val speed = (userSpeed * 1.2f).coerceIn(0.7f, 1.9f)
         val saved = if (chunk.length > 140) null else {
-            val key = java.security.MessageDigest.getInstance("SHA-1").digest("${st.sid}|$steps|$speed|$chunk".toByteArray())
+            val key = java.security.MessageDigest.getInstance("SHA-1").digest("v2|${st.sid}|$steps|$speed|$chunk".toByteArray())
                 .joinToString("") { "%02x".format(it) }
             File(File(c.cacheDir, "tts").apply { mkdirs() }, key)
         }
@@ -380,7 +325,7 @@ object Speaker {
                 // только выбранный голос: остальные не греют телефон зря
                 for (st in listOfNotNull(Neural.byKey(prefs.voiceKey))) {
                     for (p in phrases) {
-                        for (chunk in quickStart(chunks(clean(L.tr(p))))) {
+                        for (chunk in chunks(clean(L.tr(p)))) {
                             if (my != gen) return@execute
                             synth(app, st, chunk, prefs.voiceSpeed, my)
                         }
@@ -400,15 +345,8 @@ object Speaker {
         say(text)
     }
 
-    /** Убирает тишину в начале и конце куска: из-за неё паузы между фразами были длинными. */
-    private fun trim(s: FloatArray, rate: Int): FloatArray {
-        var from = 0
-        var to = s.size - 1
-        while (from < to && Math.abs(s[from]) < 0.008f) from++
-        while (to > from && Math.abs(s[to]) < 0.008f) to--
-        val keep = rate / 50
-        return s.copyOfRange(maxOf(0, from - keep), minOf(s.size, to + keep + 1))
-    }
+    /** Убирает тишину по краям и укорачивает длинные паузы внутри фразы (на точках и тире). */
+    private fun trim(s: FloatArray, rate: Int): FloatArray = SpeechText.squeeze(s, rate)
 
     private fun speakNeural(c: Context, st: Neural.Style, text: String, userSpeed: Float, my: Int, finish: () -> Unit) {
         requestFocus(c)
@@ -417,13 +355,33 @@ object Speaker {
             val queue = java.util.concurrent.LinkedBlockingQueue<Pair<FloatArray, Int>>()
             val end = Pair(FloatArray(0), 0)
             var player: Thread? = null
+            fun startPlayer() {
+                if (player == null) player = Thread { play(queue, end, my, finish) }.also { it.start() }
+            }
             try {
-                for (chunk in quickStart(chunks(text))) {
+                val list = chunks(text)
+                var readyMs = 0L
+                var spentMs = 0L
+                var spentChars = 0
+                for ((i, chunk) in list.withIndex()) {
                     if (my != gen) break
+                    val began = System.currentTimeMillis()
                     val part = synth(c, st, chunk, userSpeed, my) ?: break
+                    val took = System.currentTimeMillis() - began
+                    // готовые из памяти фразы скорость телефона не показывают
+                    if (took > 150) {
+                        spentMs += took
+                        spentChars += chunk.length
+                    }
                     queue.put(part)
-                    if (player == null) player = Thread { play(queue, end, my, finish) }.also { it.start() }
+                    readyMs += part.first.size * 1000L / maxOf(part.second, 1)
+                    if (player == null) {
+                        val perChar = if (spentChars > 0) spentMs.toDouble() / spentChars else 0.0
+                        val audioPerChar = 62.0 / (userSpeed * 1.2f).coerceIn(0.7f, 1.9f) * 1.2
+                        if (SpeechText.canStart(list.drop(i + 1).map { it.length }, readyMs, perChar, audioPerChar)) startPlayer()
+                    }
                 }
+                if (!queue.isEmpty()) startPlayer()
             } catch (e: Throwable) {
                 Log.add("голос: ошибка " + (e.message ?: e.javaClass.simpleName))
                 // нейроголос не смог: говорим голосом телефона, чтобы ответ не пропал
@@ -461,7 +419,7 @@ object Speaker {
                 }
                 tr.write(part.first, 0, part.first.size, AudioTrack.WRITE_BLOCKING)
                 // короткая пауза между фразами
-                val gap = FloatArray((rate * 0.08f).toInt())
+                val gap = FloatArray((rate * 0.06f).toInt())
                 tr.write(gap, 0, gap.size, AudioTrack.WRITE_BLOCKING)
                 frames += part.first.size + gap.size
             }

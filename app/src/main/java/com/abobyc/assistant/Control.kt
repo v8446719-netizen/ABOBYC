@@ -170,7 +170,7 @@ object Messenger {
         if (pkg.isEmpty()) return sendSms(ctx, prefs, hit, shown, text, doSend)
 
         val acc = AbobycAccess.inst
-            ?: return Res(false, "Для отправки в «" + label + "» включите службу доступности ABOBYC (Профиль → Разрешения Android)")
+            ?: return Res(false, "Для отправки в «" + label + "» включите службу доступности ABOBYC (Настройки → Управление телефоном → Разрешения)")
         val r = viaScreen(ctx, acc, pkg, label, shown, who, text, hit, doSend)
         if (r.ok) return r
         if (r.msg.startsWith("Не отправил")) return r
@@ -395,7 +395,7 @@ object Agent {
 
     private fun steps(ctx: Context, prefs: Prefs, goal: String, maxSteps: Int, say: (String) -> Unit, solve: Boolean, hist: StringBuilder): Res {
         cancel = false
-        val acc = AbobycAccess.inst ?: return Res(false, "Включите службу доступности ABOBYC (Профиль → Разрешения Android)")
+        val acc = AbobycAccess.inst ?: return Res(false, "Включите службу доступности ABOBYC (Настройки → Управление телефоном → Разрешения)")
         if (!prefs.ai) return Res(false, "Для сложных действий нужен ИИ: включите его в настройках")
         if (acc.ownFront() && !acc.leaveOwn()) return Res(false, "Откройте нужное приложение: ABOBYC сейчас на экране")
         val past = Lessons.hints(ctx, goal)
@@ -512,7 +512,7 @@ object ScreenHelp {
 
     /** Вызывать из фонового потока; done — вызвать с итогом. */
     fun run(ctx: Context, prefs: Prefs, text: String, say: (String) -> Unit): String {
-        val s = AbobycAccess.inst ?: return "Включите ABOBYC в «Специальных возможностях» телефона (Профиль → Разрешения Android)."
+        val s = AbobycAccess.inst ?: return "Включите ABOBYC в «Специальных возможностях» телефона (Настройки → Управление телефоном → Разрешения)."
         if (!prefs.ai) return "Включите ИИ в настройках — без него я не смогу понять экран."
         if (s.ownFront()) {
             say("Перехожу в предыдущее приложение…")

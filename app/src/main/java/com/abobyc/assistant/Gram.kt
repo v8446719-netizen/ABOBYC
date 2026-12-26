@@ -131,7 +131,7 @@ object Gram {
 
     fun run(ctx: Context, prefs: Prefs, cmd: Cmd, say: (String) -> Unit): String {
         if (!prefs.gramOn) return "Грамматика и перевод выключены: Настройки → Память и текст."
-        val acc = AbobycAccess.inst ?: return "Включите службу доступности ABOBYC: Профиль → Разрешения Android."
+        val acc = AbobycAccess.inst ?: return "Включите службу доступности ABOBYC: Настройки → Управление телефоном → Разрешения."
         if (!prefs.visualControl) return "Визуальное управление выключено: Настройки → Управление телефоном."
         if (!waitOtherApp(ctx, acc, say)) return "Не увидел другого приложения. Откройте чат с текстом и повторите команду."
         val field = acc.firstEditable(acc.nodes()) ?: return "Не вижу поля ввода на экране."

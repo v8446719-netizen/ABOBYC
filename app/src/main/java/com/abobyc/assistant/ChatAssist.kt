@@ -85,7 +85,7 @@ object ChatAssist {
 
     fun run(ctx: Context, prefs: Prefs, c: Cmd, say: (String) -> Unit): String {
         if (!prefs.visualControl) return "Визуальное управление выключено: Настройки → Управление телефоном."
-        val acc = AbobycAccess.inst ?: return "Включите службу доступности ABOBYC: Профиль → Разрешения Android."
+        val acc = AbobycAccess.inst ?: return "Включите службу доступности ABOBYC: Настройки → Управление телефоном → Разрешения."
         if (!Gram.waitOtherApp(ctx, acc, say)) return "Не увидел другого приложения. Откройте чат, где нужно ответить, и повторите команду."
         val nodes = acc.nodes()
         val field = acc.firstEditable(nodes)

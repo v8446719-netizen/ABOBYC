@@ -16,7 +16,7 @@ object Solver {
 
     fun run(ctx: Context, prefs: Prefs, text: String, say: (String) -> Unit): String {
         if (!prefs.visualControl) return "Визуальное управление выключено: Настройки → Управление телефоном."
-        if (AbobycAccess.inst == null) return "Включите службу доступности ABOBYC: Профиль → Разрешения Android."
+        if (AbobycAccess.inst == null) return "Включите службу доступности ABOBYC: Настройки → Управление телефоном → Разрешения."
         say("Смотрю задание и решаю…")
         val goal = "Реши задание или вопросы на экране самостоятельно и дай ответы так, как просил пользователь: «" + text + "»."
         val r = Agent.run(ctx, prefs, goal, 40, true, say, true)

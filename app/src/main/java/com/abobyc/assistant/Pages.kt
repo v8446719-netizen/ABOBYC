@@ -143,7 +143,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             },
             toggleRow("shield", "Показывать на экране блокировки", "Островок поверх заблокированного экрана (нужна служба доступности)", prefs.islandOnLock) {
                 prefs.islandOnLock = it
-                if (it && AbobycAccess.inst == null) a.toast("Включите службу доступности ABOBYC: Профиль → Разрешения Android")
+                if (it && AbobycAccess.inst == null) a.toast("Включите службу доступности ABOBYC: Настройки → Управление телефоном → Разрешения")
                 IslandService.inst?.reloadLayout()
             }
         ))
@@ -409,27 +409,9 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         u.addView(circleBtn("pencil", 42, false) { editProfile() })
         col.addView(card(u, 18))
         col.addView(group(
-            menuRow("globe", "Город", if (prefs.city.isNotEmpty()) prefs.city else "Не задан") {
-                inputDialog("Ваш город", "Ваш город", prefs.city) {
-                    prefs.city = it
-                    a.refreshTab()
-                }
-            }
-        ))
-
-        col.addView(group(
-            menuRow("check", "Быстрая настройка", "Разрешения, ИИ, браузер") { a.push("Быстрая настройка") { setupPage() } },
+            menuRow("sliders", "Настройки", "Всё по разделам и поиск") { a.push("Настройки") { settingsPage() } },
             menuRow("bell", "Напоминания", "Созданные голосом") { a.push("Напоминания") { remindersPage() } },
-            menuRow("sliders", "Настройки", "Все настройки по разделам и поиск") { a.push("Настройки") { settingsPage() } }
-        ))
-        col.addView(group(
-            menuRow("db", "Данные и чаты", "История, заметки, очистка") { a.push("Данные и чаты") { dataPage() } },
-            menuRow("brain", "Память", "Что ассистент помнит · псевдонимы контактов") { a.push("Память") { memoryPage() } }
-        ))
-        col.addView(group(
-            menuRow("shield", "Разрешения Android", null) { a.push("Разрешения Android") { permsPage() } },
-            menuRow("headset", "Поддержка", "Журнал и диагностика") { a.push("Поддержка") { supportPage() } },
-            menuRow("info", "О приложении", "Версия и обновления") { a.push("О приложении") { aboutPage() } }
+            menuRow("check", "Быстрая настройка", "Разрешения, ИИ, браузер") { a.push("Быстрая настройка") { setupPage() } }
         ))
         return col
     }
@@ -540,7 +522,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         col.addView(hintText(
             "Для разбора картинок (задачи на фото, схемы) нужен ИИ, который видит изображения: Gemini, Groq, OpenRouter или Mistral с ключом, " +
                 "и Android 11+. Без этого читается только текст экрана.\n\n" +
-                "Если контакт называется длинно, задайте псевдоним: Профиль → Память → Псевдонимы (например «подруга»)."
+                "Если контакт называется длинно, задайте псевдоним: Настройки → Память и текст → Память → Псевдонимы (например «подруга»)."
         ))
         return col
     }

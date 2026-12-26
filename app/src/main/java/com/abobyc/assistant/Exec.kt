@@ -91,7 +91,7 @@ object Exec {
 
     private fun needAccess(ctx: Context): Res {
         start(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        return Res(false, "Включите службу доступности ABOBYC (Профиль → Разрешения) и повторите")
+        return Res(false, "Включите службу доступности ABOBYC (Настройки → Управление телефоном → Разрешения) и повторите")
     }
 
     private fun hms(sec: Int): String {
@@ -451,7 +451,7 @@ object Exec {
 
             "REMEMBER" -> {
                 val p = Prefs(ctx)
-                if (!p.memoryOn) return Res(false, "Память выключена (Профиль → Память)")
+                if (!p.memoryOn) return Res(false, "Память выключена (Настройки → Память и текст → Память)")
                 val l = p.memory()
                 if (!l.contains(a.arg)) l.add(a.arg)
                 p.saveMemory(l)

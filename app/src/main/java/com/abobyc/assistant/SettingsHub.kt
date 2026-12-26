@@ -43,7 +43,7 @@ private fun Pages.applyPower(m: Int) {
 fun Pages.settingsItems(): List<SItem> {
     val l = ArrayList<SItem>()
 
-    l.add(SItem("Язык / Language", "Язык приложения / App language", "Русский или English", "язык приложения language english английский") { pre ->
+    l.add(SItem("Приложение", "Язык приложения / App language", "Русский или English", "язык приложения language english английский") { pre ->
         chipsRow(pre + "Язык приложения / App language", listOf("Русский", "English"), prefs.appLang.coerceIn(0, 1)) {
             if (it != prefs.appLang) {
                 prefs.appLang = it
@@ -54,7 +54,7 @@ fun Pages.settingsItems(): List<SItem> {
 
     val ai = "ИИ и ответы"
     l.add(SItem(ai, "Сервисы ИИ и ключи", "Выбор сервиса, бесплатные ключи, свой сервер",
-        "ключ gemini groq openrouter cerebras zai nvidia модель сервис провайдер бесплатный локальный") { pre ->
+        "ключ gemini groq openrouter cerebras zai nvidia модель сервис провайдер бесплатный локальный termux llama офлайн") { pre ->
         menuRow("sparkle", pre + "Сервисы ИИ и ключи", Ai.byId(prefs.aiProv).name + (if (prefs.ai) "" else " · выключен")) { a.push("ИИ") { aiPage() } }
     })
     l.add(SItem(ai, "ИИ включён", "Отвечает на сложные вопросы и понимает свободные фразы", "ии выключить включить нейросеть") { pre ->
@@ -77,9 +77,6 @@ fun Pages.settingsItems(): List<SItem> {
     })
     l.add(SItem(ai, "Резервные сервисы", "Если один не отвечает — спросить другой", "резерв запасной fallback") { pre ->
         toggleRow("refresh", pre + "Резервные сервисы", "Если один не отвечает — спросить другой", prefs.autoFallback) { prefs.autoFallback = it }
-    })
-    l.add(SItem(ai, "Локальный ИИ (Termux)", "Свой ИИ на телефоне без интернета", "локальный termux llama сервер офлайн проверка") { pre ->
-        menuRow("brain", pre + "Локальный ИИ (Termux)", "Запуск, адрес и проверка") { a.push("ИИ") { aiPage() } }
     })
     l.add(SItem(ai, "Стиль ответов", "Коротко, обычно или подробно", "длина кратко подробно развернуто") { pre ->
         chipsRow(pre + "Стиль ответов", listOf("Коротко", "Обычно", "Подробно"), prefs.replyStyle.coerceIn(0, 2)) { prefs.replyStyle = it }
@@ -105,21 +102,22 @@ fun Pages.settingsItems(): List<SItem> {
         toggleRow("pencil", pre + "Исправлять ошибки в диктовке", "Поправляет текст «напиши …» перед отправкой", prefs.autoFix) { prefs.autoFix = it }
     })
 
-    val call = "Вызов и голос"
-    l.add(SItem(call, "Когда показывать островок", "Всегда, по вызову или без островка", "остров остров island показывать") { pre ->
+    val call = "Голос и вызов"
+    val isl = "Островок"
+    l.add(SItem(isl, "Когда показывать островок", "Всегда, по вызову или без островка", "остров остров island показывать") { pre ->
         chipsRow(pre + "Когда показывать островок", listOf("Всегда", "По вызову", "Без островка"), prefs.islandMode.coerceIn(0, 2)) {
             prefs.islandMode = it
             IslandService.inst?.evaluate()
         }
     })
-    l.add(SItem(call, "Показывать на экране блокировки", "Островок поверх заблокированного экрана", "блокировка заблокированный экран замок lock островок поверх") { pre ->
+    l.add(SItem(isl, "Показывать на экране блокировки", "Островок поверх заблокированного экрана", "блокировка заблокированный экран замок lock островок поверх") { pre ->
         toggleRow("shield", pre + "Показывать на экране блокировки", "Нужна служба доступности", prefs.islandOnLock) {
             prefs.islandOnLock = it
-            if (it && AbobycAccess.inst == null) a.toast("Включите службу доступности ABOBYC: Профиль → Разрешения Android")
+            if (it && AbobycAccess.inst == null) a.toast("Включите службу доступности ABOBYC: Настройки → Управление телефоном → Разрешения")
             IslandService.inst?.reloadLayout()
         }
     })
-    l.add(SItem(call, "Оформление островка", "Размер, форма, цвет, положение", "остров стиль размер прозрачность") { pre ->
+    l.add(SItem(isl, "Оформление островка", "Размер, форма, цвет, положение", "остров стиль размер прозрачность") { pre ->
         menuRow("island", pre + "Оформление островка", "Размер, форма, цвет, положение") { a.push("Оформление островка") { islandStylePage() } }
     })
     l.add(SItem(call, "Обращение «" + Persona.name + "»", "Слушает слово вызова, пока работает островок", "слово вызова wake голосовой активация") { pre ->
@@ -137,13 +135,13 @@ fun Pages.settingsItems(): List<SItem> {
     l.add(SItem(call, "Озвучивать и текстовые ответы", "Читать вслух ответы, даже если вы печатали", "озвучка текст вслух") { pre ->
         toggleRow("volume", pre + "Озвучивать и текстовые ответы", "Читать вслух ответы, даже если вы печатали", prefs.speakAlways) { prefs.speakAlways = it }
     })
-    l.add(SItem(call, "Где показывать островок", "Для каждого приложения: показывать, скрывать или авто", "остров приложения игры видео скрывать правила где показывать") { pre ->
+    l.add(SItem(isl, "Где показывать островок", "Для каждого приложения: показывать, скрывать или авто", "остров приложения игры видео скрывать правила где показывать") { pre ->
         menuRow("island", pre + "Где показывать островок", "Правила для каждого приложения") { a.push("Где показывать") { islandAppsPage() } }
     })
     l.add(SItem(call, "Цифровой помощник Android", "Вызов долгим нажатием «Домой» или кнопки питания", "ассистент помощник домой кнопка питания вызов система") { pre ->
         menuRow("headset", pre + "Цифровой помощник Android", "Сделать ABOBYC основным помощником") { openAssistSettings() }
     })
-    l.add(SItem(call, "Распознавание речи", "Шумоподавление, время ожидания, слово вызова", "микрофон речь распознавание тишина") { pre ->
+    l.add(SItem(call, "Распознавание речи", "Шумоподавление, время ожидания, слово вызова", "ждать команду секунды тишина пауза обрывает перебивает шум слова вызова микрофон речь распознавание тишина") { pre ->
         menuRow("mic", pre + "Распознавание речи", "Шумоподавление, время ожидания, слово вызова") { a.push("Распознавание речи") { recognitionPage() } }
     })
     l.add(SItem(call, "Голос и озвучка", "Голоса, скорость, проверка", "голос скорость тон озвучка") { pre ->
@@ -229,10 +227,6 @@ fun Pages.settingsItems(): List<SItem> {
     l.add(SItem(data, "Данные и чаты", "Очистка, заметки, сброс", "данные очистить удалить сбросить экспорт") { pre ->
         menuRow("folder", pre + "Данные и чаты", "Очистка истории, заметки, сброс данных") { a.push("Данные и чаты") { dataPage() } }
     })
-    l.add(SItem(data, "Напоминания", "Список напоминаний", "напоминания будильник таймер") { pre ->
-        menuRow("bell", pre + "Напоминания", "Что и когда напомнить") { a.push("Напоминания") { remindersPage() } }
-    })
-
     val app = "Приложение"
     l.add(SItem(app, "Ваш ник", "Так приложение вас называет", "имя ник обращение называть") { pre ->
         menuRow("user", pre + "Ваш ник", if (prefs.name.isEmpty()) "Не задано" else prefs.name) {
@@ -265,18 +259,28 @@ fun Pages.settingsItems(): List<SItem> {
     return l
 }
 
-/** Экран «Настройки»: поиск сверху, ниже разделы. Найденные настройки можно менять прямо в результатах. */
+/** Разделы настроек в том порядке, в каком их показываем. */
+private val sections = listOf(
+    Triple("Голос и вызов", "volume", "Голоса, озвучка, распознавание речи"),
+    Triple("Островок", "island", "Когда и где показывать, вид"),
+    Triple("ИИ и ответы", "sparkle", "Сервисы, ключи, стиль ответов"),
+    Triple("Управление телефоном", "phone", "Команды, экран, разрешения"),
+    Triple("Память и текст", "brain", "Что помнит, грамматика"),
+    Triple("Внешний вид", "palette", "Темы, анимации, размер текста"),
+    Triple("Данные и приватность", "folder", "История, очистка"),
+    Triple("Приложение", "info", "Язык, ник, браузер, обновление")
+)
+
+private fun Pages.sectionPage(name: String): View {
+    val col = vbox()
+    val rows = ArrayList<View>()
+    for (item in settingsItems()) if (item.section == name) rows.add(item.build(""))
+    col.addView(group(rows))
+    return col
+}
+
+/** Экран «Настройки»: поиск и список разделов. Найденные настройки можно менять прямо в результатах. */
 fun Pages.settingsPage(): View {
-    val items = settingsItems() + listOf(
-        Triple("Ждать команду", "время секунды тишина таймер", "mic"),
-        Triple("Пауза до конца фразы", "обрывает перебивает тишина", "mic"),
-        Triple("Шумоподавление", "шум фон микрофон умный слух", "wave"),
-        Triple("Слова вызова", "имя обращение абобус хана рин кай", "pencil")
-    ).map { t ->
-        SItem("Распознавание", t.first, "Открыть «Распознавание речи»", t.second) { pre ->
-            menuRow(t.third, pre + t.first, "Распознавание речи") { a.push("Распознавание речи") { recognitionPage() } }
-        }
-    }
     val col = vbox()
     val et = field("Найти настройку: например «ключ», «голос», «ошибки»", "")
     et.setSingleLine(true)
@@ -290,22 +294,13 @@ fun Pages.settingsPage(): View {
         body.removeAllViews()
         val q = norm(q0).trim()
         if (q.isEmpty()) {
-            var last = ""
-            var rows = ArrayList<View>()
-            for (item in items) {
-                if (item.section != last) {
-                    if (rows.isNotEmpty()) body.addView(group(rows))
-                    rows = ArrayList()
-                    body.addView(sectionLabel(item.section))
-                    last = item.section
-                }
-                rows.add(item.build(""))
-            }
-            if (rows.isNotEmpty()) body.addView(group(rows))
+            val rows = ArrayList<View>()
+            for ((name, icon, sub) in sections) rows.add(menuRow(icon, name, sub) { a.push(name) { sectionPage(name) } })
+            body.addView(group(rows))
             return
         }
         val words = q.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val hits = items.filter { st ->
+        val hits = settingsItems().filter { st ->
             val more = when (st.title) {
                 "Оформление островка" -> "размер цвет форма прозрачность скругление свечение положение закрепить перетащить компактный камера вырез центр"
                 "Голос и озвучка" -> "хана рин кай google аниме скорость высота тон имя"
