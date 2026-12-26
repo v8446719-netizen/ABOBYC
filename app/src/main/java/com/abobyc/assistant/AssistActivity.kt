@@ -121,7 +121,9 @@ class AssistActivity : Activity(), Dialogue.Listener {
         sheet.addView(status, LinearLayout.LayoutParams(MATCH, WRAP))
 
         val quick = LinearLayout(this)
-        quick.gravity = Gravity.CENTER
+        quick.gravity = Gravity.CENTER_HORIZONTAL
+        quick.isBaselineAligned = false
+        quick.setPadding(0, dp(3), 0, dp(6))
         val asks = listOf(
             "Что на экране" to "Кратко объясни, что сейчас на экране.",
             "Перевести" to "Переведи на русский язык текст с экрана.",
@@ -129,26 +131,24 @@ class AssistActivity : Activity(), Dialogue.Listener {
         )
         for ((title, question) in asks) {
             val chip = tv(title, 12f, C.TEXT, true)
-            chip.setPadding(dp(10), dp(4), dp(10), dp(4))
+            chip.setPadding(dp(12), dp(7), dp(12), dp(7))
             chip.background = LiquidBg(dp(18).toFloat(), true)
             chip.setOnClickListener { askScreen(question) }
             chip.press()
             val cl = LinearLayout.LayoutParams(WRAP, WRAP)
             cl.leftMargin = dp(4)
             cl.rightMargin = dp(4)
-            cl.bottomMargin = dp(4)
             quick.addView(chip, cl)
         }
         for ((title, action) in listOf<Pair<String, () -> Unit>>("Выделить" to { cropScreen() }, "Напомнить вечером" to { askScreen("напомни об этом вечером") })) {
             val chip = tv(title, 12f, C.TEXT, true)
-            chip.setPadding(dp(10), dp(4), dp(10), dp(4))
+            chip.setPadding(dp(12), dp(7), dp(12), dp(7))
             chip.background = LiquidBg(dp(18).toFloat(), true)
             chip.setOnClickListener { action() }
             chip.press()
             val cl = LinearLayout.LayoutParams(WRAP, WRAP)
             cl.leftMargin = dp(4)
             cl.rightMargin = dp(4)
-            cl.bottomMargin = dp(4)
             quick.addView(chip, cl)
         }
         val strip = android.widget.HorizontalScrollView(this)

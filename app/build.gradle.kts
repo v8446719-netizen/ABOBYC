@@ -12,8 +12,8 @@ android {
         applicationId = "com.abobyc.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 90
-        versionName = "5.40"
+        versionCode = 91
+        versionName = "5.41"
     }
 
     signingConfigs {

@@ -44,7 +44,7 @@ object Study {
         val t = text.lowercase().replace('ё', 'е').trim()
         if (!ask.containsMatchIn(t) || t.contains("погод") || t.contains("автобус") || t.contains("поезд")) return null
         val saved = store(c).getString("schedule", null)
-            ?: return if (t.contains("урок") || t.contains("расписани")) "Расписания пока нет. Нажмите «+» → «Фото расписания»." else null
+            ?: return if (t.contains("урок") || t.contains("расписани")) "Расписания пока нет. Откройте приложение: «+» → «Ещё…» → «Фото расписания»." else null
         val today = (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7
         val named = stems.indexOfFirst { t.contains(it) }
         val day = when {
