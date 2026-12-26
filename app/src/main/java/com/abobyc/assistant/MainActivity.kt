@@ -537,13 +537,18 @@ class MainActivity : Activity() {
         lastPick = now
         pendingPick = cb
         val i = Intent(Intent.ACTION_GET_CONTENT)
-        i.type = mime
+        // "media" — фото и видео вместе
+        val media = mime == "media"
+        i.type = if (media) "*/*" else mime
+        if (media) i.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
         i.addCategory(Intent.CATEGORY_OPENABLE)
         try {
             // для картинок на Android 13+ есть быстрое системное окно
-            if (mime == "image/*" && android.os.Build.VERSION.SDK_INT >= 33) {
+            if ((media || mime == "image/*") && android.os.Build.VERSION.SDK_INT >= 33) {
                 try {
-                    startActivityForResult(Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType(mime), 77)
+                    val pick = Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
+                    if (!media) pick.type = mime
+                    startActivityForResult(pick, 77)
                     return
                 } catch (e: android.content.ActivityNotFoundException) {
                 }

@@ -22,6 +22,14 @@ object Nick {
 
     fun normalize(s: String): String = s.trim().removePrefix("@").lowercase().replace('ё', 'е')
 
+    /** Как показывать свой ник: с теми буквами, что ввёл человек. */
+    fun shown(p: Prefs): String = when {
+        p.nick.isEmpty() -> ""
+        normalize(p.nickShown) == p.nick -> p.nickShown.trim().removePrefix("@")
+        normalize(p.name) == p.nick -> p.name.trim().removePrefix("@")
+        else -> p.nick
+    }
+
     private fun owner(ctx: Context): String {
         val prefs = Prefs(ctx)
         if (prefs.nickSecret.isEmpty()) prefs.nickSecret = UUID.randomUUID().toString()
@@ -40,6 +48,7 @@ object Nick {
         }
         if (URL_BASE.isEmpty()) {
             Prefs(app).nick = nick
+            Prefs(app).nickShown = raw.trim()
             done(Result.LOCAL)
             return
         }
@@ -50,7 +59,10 @@ object Nick {
                 Result.OFFLINE
             }
             main.post {
-                if (res == Result.OK) Prefs(app).nick = nick
+                if (res == Result.OK) {
+                    Prefs(app).nick = nick
+                    Prefs(app).nickShown = raw.trim()
+                }
                 done(res)
             }
         }.start()

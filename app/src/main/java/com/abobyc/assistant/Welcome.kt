@@ -32,11 +32,7 @@ object Welcome {
         }
         drawAvatar()
         avatarBox.setOnClickListener {
-            a.pickContent("image/*") { uri ->
-                if (uri != null) {
-                    if (Avatar.save(a, uri)) drawAvatar() else a.toast("Не удалось открыть картинку")
-                }
-            }
+            Avatar.pick(a) { drawAvatar() }
         }
         col.addView(avatarBox, LinearLayout.LayoutParams(a.dp(128), a.dp(128)))
         val pick = a.tv("Нажмите на круг, чтобы поставить аватарку", 12.5f, C.SUB)

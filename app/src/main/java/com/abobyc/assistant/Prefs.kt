@@ -232,6 +232,15 @@ class Prefs(ctx: Context) {
         set(v) = putS("wake_words", v)
 
     // ---------- голос ----------
+    /** Ник так, как его написал человек (с большими буквами). */
+    var nickShown: String
+        get() = str("nick_shown", "")
+        set(v) = putS("nick_shown", v)
+
+    var avatarCrop: String
+        get() = str("avatar_crop", "")
+        set(v) = putS("avatar_crop", v)
+
     var greetOnOpen: Boolean
         get() = bool("greet_on_open", false)
         set(v) = putB("greet_on_open", v)
