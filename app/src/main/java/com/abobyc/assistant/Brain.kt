@@ -191,18 +191,26 @@ object Brain {
         val dictation = Regex("^(?:напиши|отправь|скинь|кинь|пошли|введи|напечатай|впиши|напомни|запомни)", RegexOption.IGNORE_CASE).containsMatchIn(t)
         val command = Regex("^(?:открой|включи|выключи|поставь|установи|нажми|прокрути|найди|позвони|выбери|запусти|зайди)", RegexOption.IGNORE_CASE).containsMatchIn(t)
         val longQuestion = t.endsWith("?") || t.split(Regex("\\s+")).size > 14
-        if (prefs.ai && !command && !dictation && longQuestion) return viaAi(ctx, prefs, text, history, say)
-
         val acts = ArrayList<Act>()
         for (a in Parser.parse(text)) acts.add(resolve(a))
         val unknown = acts.any { it.kind == "UNKNOWN" }
-        if (!unknown && prefs.ai && (risky(acts) || (prefs.aiFirst && needsAi(ctx, acts)))) {
+        // сначала ИИ: он понимает любые слова. Без него — только короткие однозначные команды
+        val instant = !unknown && acts.isNotEmpty() && t.split(Regex("\\s+")).size <= 6 &&
+            acts.all { instantKinds.contains(it.kind) || (it.kind == "OPEN" && Exec.appSure(ctx, it.arg)) }
+        var asked = false
+        if (prefs.ai && !instant) {
+            asked = true
+            val r = aiPlan(ctx, prefs, text, history, say, true, 16000L)
+            if (r != null) return r
+            if (!command && !dictation && longQuestion) return viaAi(ctx, prefs, text, history, say)
+        }
+        if (!asked && !unknown && prefs.ai && (risky(acts) || (prefs.aiFirst && needsAi(ctx, acts)))) {
             // сложная или неоднозначная команда: сначала ИИ, а если он не ответил — обычный разбор
             val r = aiPlan(ctx, prefs, text, history, say, true)
             if (r != null) return r
         }
         // название приложения угадано неуверенно: пусть выберет ИИ, чтобы не открыть не то
-        if (!unknown && prefs.ai && !prefs.aiFirst && acts.any { unsureApp(ctx, it) }) {
+        if (!asked && !unknown && prefs.ai && !prefs.aiFirst && acts.any { unsureApp(ctx, it) }) {
             val r = aiPlan(ctx, prefs, text, history, say, true)
             if (r != null) return r
         }
@@ -221,6 +229,12 @@ object Brain {
 
     /** Простое нажатие не получилось: ИИ смотрит на экран и доделывает задачу сам. */
     private val rescueKinds = setOf("CLICK", "TYPE", "PICK", "OPEN_CHAT", "SEND")
+
+    /** Простые команды, где ИИ не нужен: выполняются мгновенно. */
+    private val instantKinds = setOf(
+        "TORCH", "ALARM", "TIMER", "BRIGHT_SET", "BRIGHT_DELTA", "VOL_SET", "VOL_DELTA", "DND", "MEDIA", "NAV", "SCROLL",
+        "TIME", "DATE", "BATTERY", "SETTING"
+    )
 
     private val uiKinds = setOf("MSG", "MSG_DRAFT", "SMS", "CLICK", "TYPE", "SEARCH", "PLAY")
     private val fillerWords = Regex("(^|\\s)(человек[а-я]*|пользовател[а-я]*|юзер[а-я]*|контакт[а-я]*|собеседник[а-я]*)(\\s|$)|@", RegexOption.IGNORE_CASE)
@@ -279,7 +293,7 @@ object Brain {
     }
 
     /** Разбор через ИИ. soft=true: при сбое вернуть null, чтобы сработал обычный разбор. */
-    private fun aiPlan(ctx: Context, prefs: Prefs, text: String, history: List<Msg>, say: (String) -> Unit, soft: Boolean): String? {
+    private fun aiPlan(ctx: Context, prefs: Prefs, text: String, history: List<Msg>, say: (String) -> Unit, soft: Boolean, waitMs: Long = 9000L): String? {
         val hist = ArrayList<Msg>()
         var end = history.size
         if (end > 0 && history[end - 1].role == "u" && history[end - 1].text == text) end--
@@ -291,7 +305,7 @@ object Brain {
         if (sc.isNotEmpty()) extra.add(sc)
         if (sim.isNotEmpty()) extra.add("Приложения, похожие на сказанное: " + sim.joinToString("; "))
         val user = if (extra.isEmpty()) text else text + "\n\n[" + extra.joinToString("]\n[") + "]"
-        val r = Ai.complete(prefs, Ai.system(prefs), hist, user, null, if (soft) 9000L else 60000L)
+        val r = Ai.complete(prefs, Ai.system(prefs), hist, user, null, if (soft) waitMs else 60000L)
         val txt = r.first ?: return if (soft) null else "⚠ " + (r.second ?: "ИИ не ответил")
         val res = Ai.parsePlanPublic(txt)
         if (res.actions.isEmpty()) {
