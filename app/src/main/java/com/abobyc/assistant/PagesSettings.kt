@@ -84,6 +84,15 @@ fun Pages.themePage(): View {
     return col
 }
 
+/** Как ассистент отвечает: голосом, текстом или и так, и так. */
+fun Pages.answerModeRow(): View = card(vbox().also {
+    val now = if (!prefs.speak) 1 else if (!prefs.islandCard) 2 else 0
+    it.addView(chipsRow("Как отвечать", listOf("Голос и текст", "Только текст", "Только голос"), now) { v ->
+        prefs.speak = v != 1
+        prefs.islandCard = v != 2
+    })
+})
+
 // ---------- Островок ----------
 
 fun Pages.islandStylePage(): View {
@@ -91,6 +100,24 @@ fun Pages.islandStylePage(): View {
     fun apply() {
         IslandService.inst?.reloadLayout()
     }
+    col.addView(answerModeRow())
+    col.addView(hintText("«Только голос» убирает окно с ответом под островком. Погода показывается всегда."))
+    col.addView(sectionLabel("Окно с ответом"))
+    col.addView(card(vbox().also {
+        it.addView(sliderRow("Размер текста", 11, 26, prefs.answerText, { v -> "$v" }) { v ->
+            prefs.answerText = v
+            apply()
+        })
+        it.addView(sliderRow("Ширина окна", 50, 98, prefs.answerWidth, { v -> "$v%" }) { v ->
+            prefs.answerWidth = v
+            apply()
+        })
+        it.addView(sliderRow("Высота: строк текста", 3, 25, prefs.answerLines, { v -> "$v" }) { v ->
+            prefs.answerLines = v
+            apply()
+        })
+    }))
+    col.addView(sectionLabel("Островок"))
     col.addView(chipsRow("Стиль", listOf("Чёрный", "Стекло", "Акцент", "Контур"), prefs.islandStyle) {
         prefs.islandStyle = it
         apply()
@@ -283,12 +310,14 @@ fun Pages.recognitionPage(): View {
 fun Pages.voicePage(): View {
     // модель грузим заранее: выбранный голос заговорит сразу
     Neural.warm(a)
+    Speaker.prepare(a, listOf("Привет! Так звучит этот голос.", "Сегодня хороший день. Температура плюс двадцать градусов, заряд батареи восемьдесят процентов."))
     val col = vbox()
     col.addView(group(
-        toggleRow("volume", "Озвучивать ответы", null, prefs.speak) { prefs.speak = it },
+
         toggleRow("message", "Озвучивать и текстовые ответы", "Иначе голос только на голосовые вопросы", prefs.speakAlways) { prefs.speakAlways = it },
         toggleRow("volume", "Приветствовать при открытии", "Голосом, когда вы открываете приложение", prefs.greetOnOpen) { prefs.greetOnOpen = it }
     ))
+    col.addView(answerModeRow())
     col.addView(sectionLabel("Голос"))
     val list = Speaker.voices(this)
     val rows = ArrayList<View>()

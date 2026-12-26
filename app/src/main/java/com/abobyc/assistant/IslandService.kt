@@ -572,6 +572,7 @@ class IslandService : Service(), Dialogue.Listener {
         waveBox = null
         textBox = null
         docksize = null
+        dockHit = null
         val b = BatteryView(this)
         b.percent = batteryPercent
         b.textColor = text
@@ -592,7 +593,15 @@ class IslandService : Service(), Dialogue.Listener {
             p.addView(b, lpB)
             val lpP = LinearLayout.LayoutParams(wide, d(72f * kh))
             docksize = lpP
-            r.addView(p, lpP)
+            // нажимать можно и рядом с капсулой: по узкой полоске трудно попасть
+            val hit = LinearLayout(this)
+            hit.orientation = LinearLayout.VERTICAL
+            hit.gravity = if (prefs.islandDock == 1) Gravity.LEFT else Gravity.RIGHT
+            val inner = d(22f)
+            hit.setPadding(if (prefs.islandDock == 1) 0 else inner, d(14f), if (prefs.islandDock == 1) inner else 0, d(14f))
+            hit.addView(p, lpP)
+            dockHit = hit
+            r.addView(hit, LinearLayout.LayoutParams(WRAP, WRAP))
         } else if (hole == null) {
             p.minimumHeight = h0
             if (prefs.islandW > 100) p.minimumWidth = minOf(d(130f * kw), (screen * 0.92f).toInt())
@@ -603,7 +612,7 @@ class IslandService : Service(), Dialogue.Listener {
             val lpT = LinearLayout.LayoutParams(WRAP, WRAP)
             lpT.leftMargin = d(8f)
             p.addView(t, lpT)
-            val lpB = LinearLayout.LayoutParams(d(30f), d(15f))
+            val lpB = LinearLayout.LayoutParams(d(26f), d(13f))
             lpB.leftMargin = d(8f)
             p.addView(b, lpB)
             r.addView(p, LinearLayout.LayoutParams(WRAP, WRAP))
@@ -627,11 +636,11 @@ class IslandService : Service(), Dialogue.Listener {
                     p.addView(side, LinearLayout.LayoutParams(d(28f * kw), height))
                     t.maxWidth = d(110f * kw)
                     p.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
-                    p.addView(b, LinearLayout.LayoutParams(d(28f), minOf(d(14f), height - px(6f))))
+                    p.addView(b, LinearLayout.LayoutParams(d(23f), minOf(d(11.5f), height - px(8f))))
                     p.setPadding(0, 0, px(6f), 0)
                 }
                 1 -> {
-                    p.addView(b, LinearLayout.LayoutParams(d(28f), minOf(d(14f), height - px(6f))))
+                    p.addView(b, LinearLayout.LayoutParams(d(23f), minOf(d(11.5f), height - px(8f))))
                     t.maxWidth = d(110f * kw)
                     p.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
                     p.addView(side, LinearLayout.LayoutParams(d(28f * kw), height))
@@ -646,7 +655,7 @@ class IslandService : Service(), Dialogue.Listener {
                     val right = LinearLayout(this)
                     right.gravity = Gravity.CENTER
                     right.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
-                    right.addView(b, LinearLayout.LayoutParams(d(28f), minOf(d(14f), height - px(6f))))
+                    right.addView(b, LinearLayout.LayoutParams(d(23f), minOf(d(11.5f), height - px(8f))))
                     textBox = right
                     p.addView(right, LinearLayout.LayoutParams(d(30f), height))
                 }
@@ -661,11 +670,13 @@ class IslandService : Service(), Dialogue.Listener {
 
         val c = TextView(this)
         c.setTextColor(0xFFFFFFFF.toInt())
-        c.textSize = 14f
+        c.textSize = prefs.answerText.toFloat()
+        c.ellipsize = android.text.TextUtils.TruncateAt.END
         c.setPadding(d(14f), d(10f), d(14f), d(10f))
         c.background = bg(C.alpha(0xFF0C0C0E.toInt(), 240), d(18f), 1, C.alpha(0xFFFFFFFF.toInt(), 40))
-        c.maxLines = 12
-        c.maxWidth = (resources.displayMetrics.widthPixels * 0.86f).toInt()
+        c.maxLines = prefs.answerLines
+        c.maxWidth = resources.displayMetrics.widthPixels * prefs.answerWidth / 100
+        c.minWidth = c.maxWidth
         c.visibility = View.GONE
         c.setOnClickListener {
             h.removeCallbacks(hideCard)
@@ -695,7 +706,26 @@ class IslandService : Service(), Dialogue.Listener {
                 else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         if (Build.VERSION.SDK_INT >= 30) params.setFitInsetsTypes(0)
-        p.setOnTouchListener { _, e -> touch(e, params) }
+        (dockHit ?: p).setOnTouchListener { _, e -> touch(e, params) }
+
+        // цвет по состоянию: зелёный слушает, жёлтый думает, синий отвечает
+        val docked = builtDocked
+        val pillRadius = (p.background as? android.graphics.drawable.GradientDrawable)
+        val corner = if (docked) (d(22f * kw) / 2f * prefs.islandRadius.coerceIn(0, 100) / 100f).toInt()
+            else if (cam == null) radius else (p.layoutParams?.height?.let { it / 2f * prefs.islandRadius.coerceIn(0, 100) / 100f } ?: radius.toFloat()).toInt()
+        paintState = { color ->
+            if (color == null) {
+                p.background = pillRadius
+                w.color = look.wave
+            } else if (docked) {
+                p.background = bg(color, corner, maxOf(1, d(2f)), 0xFFFFFFFF.toInt())
+                w.color = 0xFFFFFFFF.toInt()
+            } else {
+                p.background = bg(fill, corner, maxOf(2, d(2f)), color)
+                w.color = color
+            }
+            w.invalidate()
+        }
 
         root = r
         pill = p
@@ -714,6 +744,16 @@ class IslandService : Service(), Dialogue.Listener {
         refreshLabel()
     }
 
+    private var dockHit: View? = null
+    private var paintState: ((Int?) -> Unit)? = null
+
+    private fun stateColor(): Int? = when (Dialogue.state) {
+        Dialogue.State.LISTEN -> 0xFF2FA86B.toInt()
+        Dialogue.State.THINK -> 0xFFE6A23C.toInt()
+        Dialogue.State.SPEAK -> 0xFF3B82F6.toInt()
+        else -> null
+    }
+
     private fun refreshLabel() {
         val t = label ?: return
         val idle = if (prefs.wake) "ABOBYC · скажите «" + (if (Persona.wakeWords().isNotEmpty()) Persona.name else prefs.wakeWords.split(",").first().trim()) + "»" else "ABOBYC"
@@ -726,7 +766,12 @@ class IslandService : Service(), Dialogue.Listener {
         val idleNow = Dialogue.state == Dialogue.State.IDLE
         val scale = prefs.islandScale.coerceIn(0.6f, 1.8f)
         battery?.visibility = if (charging) View.VISIBLE else View.GONE
+        val state = stateColor()
+        paintState?.invoke(state)
+        val words = prefs.islandWords
         docksize?.let {
+            val dp = scale * resources.displayMetrics.density
+            it.width = ((if (state == null) 22f else 32f) * prefs.islandW / 100f * dp).toInt()
             // боковой капсуле нужно чуть больше высоты под аккумулятор
             it.height = ((72f * prefs.islandH / 100f + if (charging) 16f else 0f) * scale * resources.displayMetrics.density).toInt()
             pill?.layoutParams = it
@@ -736,14 +781,17 @@ class IslandService : Service(), Dialogue.Listener {
             return
         }
         if (cam == null) {
-            t.visibility = if (prefs.islandCompact && idleNow) View.GONE else View.VISIBLE
+            t.setTextColor(IslandLook(prefs).text)
+            t.visibility = if (prefs.islandCompact && (idleNow || !words)) View.GONE else View.VISIBLE
             return
         }
         // вокруг камеры: в покое только маленькая капсула, текст появляется при разговоре
         val sc = prefs.islandScale.coerceIn(0.6f, 1.8f)
         if (camSide == 0) {
-            val width = px((if (idleNow) 30f else 76f) * sc * prefs.islandW / 100f)
-            // в разговоре место справа занимает текст
+            // без текста островок не расширяется: состояние видно по цвету
+            val width = px((if (idleNow || !words) 30f else 76f) * sc * prefs.islandW / 100f)
+            if (!idleNow && !words) t.text = "●"
+            // в разговоре место справа занимает текст или точка
             if (!idleNow) battery?.visibility = View.GONE
             for (v in listOfNotNull(waveBox, textBox)) {
                 val lp = v.layoutParams ?: continue
@@ -752,8 +800,9 @@ class IslandService : Service(), Dialogue.Listener {
             }
             t.visibility = if (!idleNow) View.VISIBLE else if (charging) View.GONE else View.INVISIBLE
         } else {
-            t.visibility = if (idleNow) View.GONE else View.VISIBLE
+            t.visibility = if (idleNow || !words) View.GONE else View.VISIBLE
         }
+        t.setTextColor(if (!words && state != null && camSide == 0) state else IslandLook(prefs).text)
     }
 
     private fun touch(e: MotionEvent, params: WindowManager.LayoutParams): Boolean {
@@ -812,6 +861,7 @@ class IslandService : Service(), Dialogue.Listener {
 
     override fun onState(s: Dialogue.State) {
         refreshLabel()
+        if (s == Dialogue.State.LISTEN) root?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         if (s == Dialogue.State.IDLE) wave?.stop() else wave?.start()
         // прошлый ответ не должен закрывать экран, когда идёт новый вопрос
         if (s == Dialogue.State.THINK) card?.visibility = View.GONE
@@ -832,6 +882,8 @@ class IslandService : Service(), Dialogue.Listener {
         val c = card ?: return
         val clean = answer.lines().joinToString("\n") { it.removePrefix("✓").trim() }.trim()
         if (clean.isEmpty()) return
+        // режим «только голос»: окно не показываем, кроме погоды
+        if (!prefs.islandCard && prefs.speak && !clean.contains("°")) return
         c.text = clean
         c.visibility = View.VISIBLE
         evaluate()

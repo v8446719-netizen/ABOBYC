@@ -291,6 +291,8 @@ object Brain {
                 break
             }
             val isLast = idx == acts.size - 1
+            // ИИ иногда добавляет «открыть» без названия: это не действие
+            if (a.kind == "OPEN" && a.arg.isBlank()) continue
             if (a.kind == "WEATHER") {
                 val city = if (a.arg.isNotBlank()) a.arg else prefs.city
                 if (city.isBlank()) {
@@ -369,6 +371,8 @@ object Brain {
             }
         }
         val body = out.joinToString("\n")
-        return if (head.isEmpty()) body else if (body.isEmpty()) head else head + "\n" + body
+        // если есть настоящий прогноз, догадку ИИ о погоде не показываем
+        val intro = if (acts.any { it.kind == "WEATHER" } && body.contains("°")) "" else head
+        return if (intro.isEmpty()) body else if (body.isEmpty()) intro else intro + "\n" + body
     }
 }

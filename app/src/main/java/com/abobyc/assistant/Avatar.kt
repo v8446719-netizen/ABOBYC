@@ -233,9 +233,9 @@ object Avatar {
             r.setDataSource(f.path)
             val k = minOf(1f, side * 2f / minOf(w, h))
             if (Build.VERSION.SDK_INT >= 27) {
-                r.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, (w * k).toInt(), (h * k).toInt())
+                r.getScaledFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, (w * k).toInt(), (h * k).toInt())
             } else {
-                r.getFrameAtTime(0L)
+                r.getFrameAtTime(1_000_000L)
             }
         } catch (e: Throwable) {
             null

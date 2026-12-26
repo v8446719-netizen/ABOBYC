@@ -247,6 +247,22 @@ class Prefs(ctx: Context) {
         get() = str("avatar_crop", "")
         set(v) = putS("avatar_crop", v)
 
+    var islandCard: Boolean
+        get() = bool("island_card", true)
+        set(v) = putB("island_card", v)
+
+    var answerText: Int
+        get() = int("answer_text", 14).coerceIn(11, 26)
+        set(v) = putI("answer_text", v)
+
+    var answerWidth: Int
+        get() = int("answer_width", 86).coerceIn(50, 98)
+        set(v) = putI("answer_width", v)
+
+    var answerLines: Int
+        get() = int("answer_lines", 12).coerceIn(3, 25)
+        set(v) = putI("answer_lines", v)
+
     var greetOnOpen: Boolean
         get() = bool("greet_on_open", false)
         set(v) = putB("greet_on_open", v)

@@ -309,6 +309,81 @@ object Speaker {
         }
     }
 
+    /** Первую длинную фразу делим по запятой, чтобы голос начал говорить раньше. */
+    private fun quickStart(list: List<String>): List<String> {
+        val first = list.firstOrNull() ?: return list
+        if (first.length < 40) return list
+        val cut = first.indexOf(", ", 10)
+        if (cut < 0 || cut > first.length - 8) return list
+        return listOf(first.substring(0, cut + 1), first.substring(cut + 2)) + list.drop(1)
+    }
+
+    /** Готовит звук фразы. Короткие фразы запоминаются и во второй раз звучат сразу. */
+    private fun synth(c: Context, st: Neural.Style, chunk: String, userSpeed: Float, my: Int): Pair<FloatArray, Int>? {
+        val steps = when (Prefs(c).powerMode) { 0 -> 3; 2 -> 6; else -> 4 }
+        val speed = (userSpeed * 1.2f).coerceIn(0.7f, 1.9f)
+        val saved = if (chunk.length > 140) null else {
+            val key = java.security.MessageDigest.getInstance("SHA-1").digest("${st.sid}|$steps|$speed|$chunk".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            File(File(c.cacheDir, "tts").apply { mkdirs() }, key)
+        }
+        if (saved != null && saved.isFile) {
+            try {
+                val b = java.nio.ByteBuffer.wrap(saved.readBytes())
+                val rate = b.int
+                val samples = FloatArray(b.remaining() / 4) { b.float }
+                if (rate > 0 && samples.isNotEmpty()) return Pair(samples, rate)
+            } catch (e: Exception) {
+                saved.delete()
+            }
+        }
+        val started = System.currentTimeMillis()
+        val cfg = GenerationConfig(
+            sid = st.sid, numSteps = steps, speed = speed,
+            extra = mapOf("lang" to if (isEnglish(chunk)) "en" else "ru")
+        )
+        val a = Neural.engine(c).generateWithConfigAndCallback(chunk, cfg) { _ -> if (my == gen) 1 else 0 }
+        if (my != gen) return null
+        val samples = trim(a.samples, a.sampleRate)
+        polish(samples)
+        Log.add("голос: фраза готова за " + (System.currentTimeMillis() - started) + " мс")
+        if (saved != null) {
+            try {
+                val dir = saved.parentFile
+                if ((dir?.list()?.size ?: 0) > 150) dir?.listFiles()?.forEach { it.delete() }
+                val b = java.nio.ByteBuffer.allocate(4 + samples.size * 4)
+                b.putInt(a.sampleRate)
+                for (x in samples) b.putFloat(x)
+                saved.writeBytes(b.array())
+            } catch (e: Exception) {
+            }
+        }
+        return Pair(samples, a.sampleRate)
+    }
+
+    /** Заранее готовит пробные фразы, чтобы выбор и проверка голоса не заставляли ждать. */
+    fun prepare(c: Context, phrases: List<String>) {
+        val app = c.applicationContext
+        if (!Neural.has(app)) return
+        val my = gen
+        worker.execute {
+            try {
+                val prefs = Prefs(app)
+                // сначала выбранный голос
+                for (st in Neural.styles.sortedByDescending { it.key == prefs.voiceKey }) {
+                    for (p in phrases) {
+                        for (chunk in quickStart(chunks(clean(L.tr(p))))) {
+                            if (my != gen) return@execute
+                            synth(app, st, chunk, prefs.voiceSpeed, my)
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.add("голос: не подготовился " + (e.message ?: ""))
+            }
+        }
+    }
+
     /** Проверка голоса: если модель ещё грузится, говорим об этом, чтобы не нажимали повторно. */
     fun preview(c: Context, text: String) {
         if (Neural.byKey(Prefs(c).voiceKey) != null && Neural.has(c) && !Neural.loaded) {
@@ -335,22 +410,19 @@ object Speaker {
             val end = Pair(FloatArray(0), 0)
             var player: Thread? = null
             try {
-                val steps = when (Prefs(c).powerMode) { 0 -> 4; 2 -> 8; else -> 5 }
-                for (chunk in chunks(text)) {
+                for (chunk in quickStart(chunks(text))) {
                     if (my != gen) break
-                    val gen2 = GenerationConfig(
-                        sid = st.sid, numSteps = steps, speed = (userSpeed * 1.2f).coerceIn(0.7f, 1.9f),
-                        extra = mapOf("lang" to if (isEnglish(chunk)) "en" else "ru")
-                    )
-                    val a = Neural.engine(c).generateWithConfigAndCallback(chunk, gen2) { _ -> if (my == gen) 1 else 0 }
-                    if (my != gen) break
-                    val samples = trim(a.samples, a.sampleRate)
-                    polish(samples)
-                    queue.put(Pair(samples, a.sampleRate))
+                    val part = synth(c, st, chunk, userSpeed, my) ?: break
+                    queue.put(part)
                     if (player == null) player = Thread { play(queue, end, my, finish) }.also { it.start() }
                 }
             } catch (e: Throwable) {
                 Log.add("голос: ошибка " + (e.message ?: e.javaClass.simpleName))
+                // нейроголос не смог: говорим голосом телефона, чтобы ответ не пропал
+                if (player == null && my == gen) {
+                    main.post { if (my == gen) speakSystem(c, "sys:", text, Prefs(c), my, finish) }
+                    return@execute
+                }
             }
             queue.put(end)
             if (player == null) finish()
@@ -404,10 +476,12 @@ object Speaker {
         finish()
     }
 
-    private fun speakSystem(c: Context, key: String, text: String, prefs: Prefs, my: Int, finish: () -> Unit) {
+    private fun speakSystem(c: Context, key: String, text: String, prefs: Prefs, my: Int, finish: () -> Unit, tries: Int = 0) {
         val t = tts
         if (t == null || !ready) {
-            finish()
+            // голос телефона ещё запускается: ждём, а не молчим
+            if (tries < 15) main.postDelayed({ if (my == gen) speakSystem(c, key, text, prefs, my, finish, tries + 1) }, 200L)
+            else finish()
             return
         }
         requestFocus(c)

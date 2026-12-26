@@ -165,7 +165,8 @@ class Voice(private val ctx: Context, private val cb: Callback) {
     }
 
     private fun mute() {
-        if (!prefs.muteBeeps || muted) return
+        // пока ассистент говорит, звук не глушим, иначе ответ не слышно
+        if (!prefs.muteBeeps || muted || Speaker.speaking) return
         try {
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
             muted = true
