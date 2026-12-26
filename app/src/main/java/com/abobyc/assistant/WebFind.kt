@@ -17,7 +17,11 @@ object WebFind {
     private const val VERB = "(?:найди|найти|поищи|поискать|ищи|загугли|погугли|гугли)"
     private const val ENGINE = "(?:в|во|на)\\s+(яндексе|яндекс|гугле|гугл|google|yandex|интернете|интернет|инете|браузере|сети)"
 
-    private val opened = Regex("^(?:открой|запусти|зайди в)\\s+(яндекс|гугл|google|yandex|браузер)(?:\\s+браузер)?[,\\s]+(?:и\\s+)?(?:$VERB|напиши|введи|набери)\\s+(.+)$", RegexOption.IGNORE_CASE)
+    /** Слова-паразиты: «гляди, мне надо открыть наверное…». */
+    private const val FILL = "гляди|смотри|слушай|короче|ну|так|вот|а|эм+|пожалуйста|давай|мне|надо|нужно|хочу|бы|наверное|наверно|можешь|можно"
+    private val lead = Regex("^(?:(?:$FILL)[,\\s]+)+", RegexOption.IGNORE_CASE)
+
+    private val opened = Regex("^(?:открой|открыть|запусти|запустить|зайди в|зайти в)\\s*[,\\s]\\s*(?:(?:$FILL)[,\\s]+)*(яндекс|гугл|google|yandex|браузер)(?:\\s+браузер)?[,\\s]+(?:и\\s+)?(?:$VERB|напиши|введи|набери)[,\\s]+(?:(?:там|мне|пожалуйста)[,\\s]+)*(.+)$", RegexOption.IGNORE_CASE)
     private val before = Regex("^$VERB\\s+(?:мне\\s+)?$ENGINE\\s+(.+)$", RegexOption.IGNORE_CASE)
     private val after = Regex("^$VERB\\s+(?:мне\\s+)?(.+?)\\s+$ENGINE$", RegexOption.IGNORE_CASE)
     private val named = Regex("^$ENGINE\\s+$VERB\\s+(.+)$", RegexOption.IGNORE_CASE)
@@ -40,10 +44,11 @@ object WebFind {
             val google = e.startsWith("гугл") || e == "google" || (english && !e.startsWith("яндекс") && e != "yandex")
             return Query(clean, if (google) "google" else "yandex")
         }
-        opened.find(t)?.let { return make(it.groupValues[2], it.groupValues[1]) }
-        before.find(t)?.let { return make(it.groupValues[2], it.groupValues[1]) }
-        named.find(t)?.let { return make(it.groupValues[2], it.groupValues[1]) }
-        after.find(t)?.let { return make(it.groupValues[1], it.groupValues[2]) }
+        val c = t.replace(lead, "")
+        opened.find(c)?.let { return make(it.groupValues[2], it.groupValues[1]) }
+        before.find(c)?.let { return make(it.groupValues[2], it.groupValues[1]) }
+        named.find(c)?.let { return make(it.groupValues[2], it.groupValues[1]) }
+        after.find(c)?.let { return make(it.groupValues[1], it.groupValues[2]) }
         val p = plain.find(t) ?: return null
         val q = p.groupValues[1]
         if (inside.containsMatchIn(q) || q.startsWith("в ") || q.startsWith("на ") || q.contains('=')) return null
