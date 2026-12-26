@@ -247,7 +247,7 @@ fun Pages.recognitionPage(): View {
         prefs.noise = it
     })
     col.addView(card(vbox().also {
-        it.addView(sliderRow("Ждать команду", 1, 30, prefs.listenSeconds, { v -> "$v с" }) { v -> prefs.listenSeconds = v })
+        it.addView(sliderRow("Ждать команду", 4, 30, prefs.listenSeconds.coerceIn(4, 30), { v -> "$v с" }) { v -> prefs.listenSeconds = v })
         it.addView(sliderRow("Пауза до конца фразы", 7, 30, prefs.endSilenceMs / 100, { v -> String.format(Locale.US, "%.1f с", v / 10f) }) { v ->
             prefs.endSilenceMs = v * 100
         })
@@ -286,7 +286,8 @@ fun Pages.voicePage(): View {
     val col = vbox()
     col.addView(group(
         toggleRow("volume", "Озвучивать ответы", null, prefs.speak) { prefs.speak = it },
-        toggleRow("message", "Озвучивать и текстовые ответы", "Иначе голос только на голосовые вопросы", prefs.speakAlways) { prefs.speakAlways = it }
+        toggleRow("message", "Озвучивать и текстовые ответы", "Иначе голос только на голосовые вопросы", prefs.speakAlways) { prefs.speakAlways = it },
+        toggleRow("volume", "Приветствовать при открытии", "Голосом, когда вы открываете приложение", prefs.greetOnOpen) { prefs.greetOnOpen = it }
     ))
     col.addView(sectionLabel("Голос"))
     val list = Speaker.voices(this)
@@ -297,7 +298,7 @@ fun Pages.voicePage(): View {
         val r = row(null, v.name, v.desc, rv) {
             prefs.voiceKey = v.key
             IslandService.inst?.evaluate()
-            Speaker.say("Привет! Так звучит этот голос.")
+            Speaker.preview(a, "Привет! Так звучит этот голос.")
             a.refreshTop()
         }
         rows.add(r)
@@ -308,7 +309,7 @@ fun Pages.voicePage(): View {
         it.addView(sliderRow("Высота (голоса телефона)", 70, 140, (prefs.voicePitch * 100).toInt(), { v -> "$v%" }) { v -> prefs.voicePitch = v / 100f })
     }))
     col.addView(group(menuRow("play", "Проверить голос", null) {
-        Speaker.say("Сегодня хороший день. Температура плюс двадцать градусов, заряд батареи восемьдесят процентов.")
+        Speaker.preview(a, "Сегодня хороший день. Температура плюс двадцать градусов, заряд батареи восемьдесят процентов.")
     }))
     col.addView(hintText(
         "Нейроголоса работают без интернета и встроены в приложение. Хана, Рин и Кай — оригинальные голоса, а не голоса персонажей из конкретных аниме."

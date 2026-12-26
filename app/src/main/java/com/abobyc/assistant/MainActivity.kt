@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         }
         // приветствие голосом при запуске (не при пересоздании экрана и не при вызове помощника)
         val assist = intent?.getBooleanExtra("listen", false) == true || isAssist(intent)
-        if (savedInstanceState == null && !assist && prefs.onboarded && prefs.speak) {
+        if (savedInstanceState == null && !assist && prefs.onboarded && prefs.speak && prefs.greetOnOpen) {
             ui.postDelayed({ Speaker.say(Persona.greet(prefs.name)) }, 700L)
         }
         handleIntent(intent)
@@ -528,12 +528,26 @@ class MainActivity : Activity() {
     private val thumbs = LruCache<String, Bitmap>(8)
 
     /** Выбор файла или фото из системного окна. */
+    private var lastPick = 0L
+
     fun pickContent(mime: String, cb: (Uri?) -> Unit) {
+        // пока открывается выбор файла, повторные нажатия не открывают его ещё раз
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastPick < 1500L) return
+        lastPick = now
         pendingPick = cb
         val i = Intent(Intent.ACTION_GET_CONTENT)
         i.type = mime
         i.addCategory(Intent.CATEGORY_OPENABLE)
         try {
+            // для картинок на Android 13+ есть быстрое системное окно
+            if (mime == "image/*" && android.os.Build.VERSION.SDK_INT >= 33) {
+                try {
+                    startActivityForResult(Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType(mime), 77)
+                    return
+                } catch (e: android.content.ActivityNotFoundException) {
+                }
+            }
             startActivityForResult(Intent.createChooser(i, "Выберите"), 77)
         } catch (e: Exception) {
             pendingPick = null

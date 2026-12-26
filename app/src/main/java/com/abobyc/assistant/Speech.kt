@@ -55,6 +55,8 @@ object Neural {
         }.start()
     }
 
+    val loaded: Boolean get() = tts != null
+
     @Synchronized
     fun engine(c: Context): OfflineTts {
         tts?.let { return it }
@@ -194,6 +196,8 @@ object Speaker {
         t = t.replace(Regex("(?<![\\w])-(\\d)"), if (en) "minus $1" else "минус $1")
         t = t.replace("°", if (en) " degrees" else " градусов").replace("%", if (en) " percent" else " процентов")
             .replace("м/с", " метров в секунду")
+        // на тире голос надолго замолкал
+        t = t.replace(Regex("\\s+[-–—]+\\s+|[–—]"), " ")
         t = t.replace(Regex("\\s*\\n+\\s*"), ". ").replace(Regex("\\.{2,}"), ".").replace(Regex("\\s+"), " ")
         t = t.replace(Regex("\\.\\s*\\."), ".")
         return t.trim().take(900)
@@ -305,62 +309,99 @@ object Speaker {
         }
     }
 
+    /** Проверка голоса: если модель ещё грузится, говорим об этом, чтобы не нажимали повторно. */
+    fun preview(c: Context, text: String) {
+        if (Neural.byKey(Prefs(c).voiceKey) != null && Neural.has(c) && !Neural.loaded) {
+            android.widget.Toast.makeText(c, L.tr("Голос загружается, секунду…"), android.widget.Toast.LENGTH_SHORT).show()
+        }
+        say(text)
+    }
+
+    /** Убирает тишину в начале и конце куска: из-за неё паузы между фразами были длинными. */
+    private fun trim(s: FloatArray, rate: Int): FloatArray {
+        var from = 0
+        var to = s.size - 1
+        while (from < to && Math.abs(s[from]) < 0.008f) from++
+        while (to > from && Math.abs(s[to]) < 0.008f) to--
+        val keep = rate / 50
+        return s.copyOfRange(maxOf(0, from - keep), minOf(s.size, to + keep + 1))
+    }
+
     private fun speakNeural(c: Context, st: Neural.Style, text: String, userSpeed: Float, my: Int, finish: () -> Unit) {
         requestFocus(c)
         worker.execute {
-            var tr: AudioTrack? = null
+            // следующая фраза готовится, пока звучит предыдущая, поэтому между ними нет молчания
+            val queue = java.util.concurrent.LinkedBlockingQueue<Pair<FloatArray, Int>>()
+            val end = Pair(FloatArray(0), 0)
+            var player: Thread? = null
             try {
-                var frames = 0L
-                var rate = 0
+                val steps = when (Prefs(c).powerMode) { 0 -> 4; 2 -> 8; else -> 5 }
                 for (chunk in chunks(text)) {
                     if (my != gen) break
                     val gen2 = GenerationConfig(
-                        sid = st.sid, numSteps = when (Prefs(c).powerMode) { 0 -> 6; 2 -> 14; else -> 10 }, speed = userSpeed.coerceIn(0.6f, 1.6f),
+                        sid = st.sid, numSteps = steps, speed = (userSpeed * 1.2f).coerceIn(0.7f, 1.9f),
                         extra = mapOf("lang" to if (isEnglish(chunk)) "en" else "ru")
                     )
                     val a = Neural.engine(c).generateWithConfigAndCallback(chunk, gen2) { _ -> if (my == gen) 1 else 0 }
                     if (my != gen) break
-                    val samples = a.samples
+                    val samples = trim(a.samples, a.sampleRate)
                     polish(samples)
-                    if (tr == null) {
-                        rate = a.sampleRate
-                        val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
-                        tr = AudioTrack(
-                            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
-                            AudioFormat.Builder().setSampleRate(rate)
-                                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
-                            maxOf(min * 2, 16384), AudioTrack.MODE_STREAM, 0
-                        )
-                        track = tr
-                        tr.play()
-                    }
-                    tr.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-                    frames += samples.size
-                    // короткая пауза между фразами
-                    val gap = FloatArray((rate * 0.11f).toInt())
-                    tr.write(gap, 0, gap.size, AudioTrack.WRITE_BLOCKING)
-                    frames += gap.size
-                }
-                val t0 = System.currentTimeMillis()
-                val limit = (frames * 1000L / maxOf(rate, 1)) + 1500L
-                while (tr != null && my == gen && tr.playbackHeadPosition < frames && System.currentTimeMillis() - t0 < limit) {
-                    Thread.sleep(40)
+                    queue.put(Pair(samples, a.sampleRate))
+                    if (player == null) player = Thread { play(queue, end, my, finish) }.also { it.start() }
                 }
             } catch (e: Throwable) {
                 Log.add("голос: ошибка " + (e.message ?: e.javaClass.simpleName))
             }
-            try {
-                if (my == gen) {
-                    tr?.stop()
-                    tr?.release()
-                    if (track === tr) track = null
-                }
-            } catch (e: Exception) {
-            }
-            finish()
+            queue.put(end)
+            if (player == null) finish()
         }
+    }
+
+    private fun play(queue: java.util.concurrent.LinkedBlockingQueue<Pair<FloatArray, Int>>, end: Pair<FloatArray, Int>, my: Int, finish: () -> Unit) {
+        var tr: AudioTrack? = null
+        try {
+            var frames = 0L
+            var rate = 0
+            while (my == gen) {
+                val part = queue.poll(100L, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                if (part === end) break
+                if (tr == null) {
+                    rate = part.second
+                    val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
+                    tr = AudioTrack(
+                        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                        AudioFormat.Builder().setSampleRate(rate)
+                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+                        maxOf(min * 2, 16384), AudioTrack.MODE_STREAM, 0
+                    )
+                    track = tr
+                    tr.play()
+                }
+                tr.write(part.first, 0, part.first.size, AudioTrack.WRITE_BLOCKING)
+                // короткая пауза между фразами
+                val gap = FloatArray((rate * 0.08f).toInt())
+                tr.write(gap, 0, gap.size, AudioTrack.WRITE_BLOCKING)
+                frames += part.first.size + gap.size
+            }
+            val t0 = System.currentTimeMillis()
+            val limit = (frames * 1000L / maxOf(rate, 1)) + 1500L
+            while (tr != null && my == gen && tr.playbackHeadPosition < frames && System.currentTimeMillis() - t0 < limit) {
+                Thread.sleep(40)
+            }
+        } catch (e: Throwable) {
+            Log.add("голос: ошибка " + (e.message ?: e.javaClass.simpleName))
+        }
+        try {
+            if (my == gen) {
+                tr?.stop()
+                tr?.release()
+                if (track === tr) track = null
+            }
+        } catch (e: Exception) {
+        }
+        finish()
     }
 
     private fun speakSystem(c: Context, key: String, text: String, prefs: Prefs, my: Int, finish: () -> Unit) {

@@ -232,6 +232,10 @@ class Prefs(ctx: Context) {
         set(v) = putS("wake_words", v)
 
     // ---------- голос ----------
+    var greetOnOpen: Boolean
+        get() = bool("greet_on_open", false)
+        set(v) = putB("greet_on_open", v)
+
     var speak: Boolean
         get() = bool("speak", true)
         set(v) = putB("speak", v)

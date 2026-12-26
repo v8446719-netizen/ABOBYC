@@ -72,6 +72,41 @@ class Voice(private val ctx: Context, private val cb: Callback) {
 
     val isActive: Boolean get() = active
 
+    /** Последний частичный текст: по нему сами решаем, что фраза закончена. */
+    private var lastPartial = ""
+
+    /** Явные короткие команды: после них долго ждать незачем. */
+    private val quick = Regex(
+        "^(?:[\\p{L}]+[, ]+)?(?:позвони(?:ть)?|набери|вызови|открой|открыть|запусти|включи|выключи|call|dial|open|launch)\\s+\\S+.*",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Распознаватель не ответил после остановки: берём то, что уже услышано. */
+    private val forceRun = Runnable { takePartial() }
+
+    /** Текст перестал меняться: заканчиваем слушать, даже если вокруг шумно. */
+    private val finishRun = Runnable {
+        if (!active || wakeMode) return@Runnable
+        try {
+            sr?.stopListening()
+        } catch (e: Exception) {
+        }
+        main.postDelayed(forceRun, 1500L)
+    }
+
+    private fun takePartial(): Boolean {
+        val t = lastPartial
+        if (!active || wakeMode || t.isBlank()) return false
+        lastPartial = ""
+        active = false
+        gen++
+        stopRecognizer()
+        unmute()
+        cb.onState(false)
+        cb.onResult(Vocab.snap(t, vocab))
+        return true
+    }
+
     private val margin = floatArrayOf(0f, 1.4f, 2.4f, 3.4f, 4.4f)
     private val needFrames = intArrayOf(0, 2, 3, 5, 7)
     private val needConf = floatArrayOf(0f, 0f, 0.30f, 0.45f, 0.60f)
@@ -92,7 +127,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
         announced = false
         spoke = false
         level = prefs.noise.coerceIn(0, 4)
-        val sec = if (seconds > 0) seconds else prefs.listenSeconds.coerceIn(1, 30)
+        val sec = if (seconds > 0) seconds else prefs.listenSeconds.coerceIn(4, 30)
         waitSec = sec
         deadline = if (wake) Long.MAX_VALUE else System.currentTimeMillis() + sec * 1000L
         main.postDelayed({ begin() }, 120L)
@@ -115,6 +150,8 @@ class Voice(private val ctx: Context, private val cb: Callback) {
     }
 
     private fun stopRecognizer() {
+        main.removeCallbacks(finishRun)
+        main.removeCallbacks(forceRun)
         val r = sr
         sr = null
         if (r != null) {
@@ -149,6 +186,7 @@ class Voice(private val ctx: Context, private val cb: Callback) {
     private fun begin() {
         if (!active) return
         stopRecognizer()
+        lastPartial = ""
         frames = 0
         floor = 0f
         peak = -100f
@@ -217,11 +255,14 @@ class Voice(private val ctx: Context, private val cb: Callback) {
 
             override fun onError(error: Int) {
                 if (myGen != gen || !active) return
+                if (takePartial()) return
                 handleError(error)
             }
 
             override fun onResults(results: Bundle?) {
                 if (myGen != gen || !active) return
+                main.removeCallbacks(finishRun)
+                main.removeCallbacks(forceRun)
                 val l = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val conf = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
                 var idx = 0
@@ -255,6 +296,13 @@ class Voice(private val ctx: Context, private val cb: Callback) {
                 if (l != null && l.isNotEmpty() && l[0].isNotBlank()) {
                     if (level >= 3 && loudFrames < 2) return
                     spoke = true
+                    if (!wakeMode && l[0] != lastPartial) {
+                        lastPartial = l[0]
+                        val pause = prefs.endSilenceMs.coerceIn(700, 3000).toLong()
+                        main.removeCallbacks(finishRun)
+                        main.removeCallbacks(forceRun)
+                        main.postDelayed(finishRun, if (quick.matches(l[0].trim())) minOf(pause, 1000L) else pause + 300L)
+                    }
                     cb.onPartial(l[0])
                 }
             }

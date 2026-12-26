@@ -163,7 +163,7 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
             toggleRow("wave", "Продолжать голосовой ввод", "После ответа снова слушает команду", prefs.continueVoice) { prefs.continueVoice = it },
             toggleRow("volume", "Озвучивать ответы", "Голос выбирается в Профиль → Настройки", prefs.speak) { prefs.speak = it },
             menuRow("play", "Проверить голос", "Произнесёт короткую фразу") {
-                Speaker.say(Persona.greet(prefs.name))
+                Speaker.preview(a, Persona.greet(prefs.name))
             }
         ))
 
@@ -407,28 +407,15 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         av.press()
         u.addView(av, LinearLayout.LayoutParams(dp(64), dp(64)))
         val tc = vbox()
-        tc.addView(tv(if (prefs.name.isNotEmpty()) prefs.name else "Пользователь", 20f, C.TEXT, true))
-        tc.addView(tv(if (prefs.nick.isNotEmpty()) "@" + prefs.nick else "ABOBYC · данные на устройстве", 13f, C.SUB))
+        val shown = prefs.nick.ifEmpty { prefs.name.ifEmpty { "Пользователь" } }
+        tc.addView(tv(shown, 22f, C.TEXT, true))
+        tc.addView(tv(if (prefs.nick.isNotEmpty() && prefs.name.isNotEmpty()) prefs.name else "ABOBYC · данные на устройстве", 13f, C.SUB))
         val tl = LinearLayout.LayoutParams(0, WRAP, 1f)
         tl.leftMargin = dp(16)
         u.addView(tc, tl)
-        u.addView(circleBtn("pencil", 42, false) {
-            inputDialog("Как к вам обращаться?", "Ваше имя", prefs.name) {
-                prefs.name = it
-                a.refreshTab()
-            }
-        })
+        u.addView(circleBtn("pencil", 42, false) { editProfile() })
         col.addView(card(u, 18))
         col.addView(group(
-            menuRow("user", "Аватарка", "Фото или анимированная картинка") { pickAvatar() },
-            menuRow("pencil", "Ник", if (prefs.nick.isNotEmpty()) "@" + prefs.nick else "Придумайте свой ник") {
-                inputDialog("Ваш ник", "Например: abobus", prefs.nick) { wanted ->
-                    if (wanted.isNotEmpty()) Nick.claim(a, wanted) { r ->
-                        a.toast(Nick.message(r))
-                        a.refreshTab()
-                    }
-                }
-            },
             menuRow("globe", "Город", if (prefs.city.isNotEmpty()) prefs.city else "Не задан") {
                 inputDialog("Ваш город", "Ваш город", prefs.city) {
                     prefs.city = it
@@ -453,11 +440,33 @@ class Pages(val a: MainActivity) : ContextWrapper(a) {
         return col
     }
 
+    private fun editProfile() {
+        choiceDialog("Изменить профиль", listOf("Ник", "Аватарка", "Имя"), -1) { i ->
+            when (i) {
+                0 -> inputDialog("Ваш ник", "Например: abobus", prefs.nick) { wanted ->
+                    if (wanted.isNotEmpty()) Nick.claim(a, wanted) { r ->
+                        a.toast(Nick.message(r))
+                        a.refreshTab()
+                    }
+                }
+                1 -> pickAvatar()
+                else -> inputDialog("Как к вам обращаться?", "Ваше имя", prefs.name) {
+                    prefs.name = it
+                    a.refreshTab()
+                }
+            }
+        }
+    }
+
     private fun pickAvatar() {
         a.pickContent("image/*") { uri ->
-            if (uri != null) {
-                if (Avatar.save(a, uri)) a.refreshTab() else a.toast("Не удалось открыть картинку")
-            }
+            // большие картинки копируются не на главном потоке, чтобы экран не замирал
+            if (uri != null) Thread {
+                val ok = Avatar.save(a, uri)
+                a.runOnUiThread {
+                    if (ok) a.refreshTab() else a.toast("Не удалось открыть картинку")
+                }
+            }.start()
         }
     }
 
