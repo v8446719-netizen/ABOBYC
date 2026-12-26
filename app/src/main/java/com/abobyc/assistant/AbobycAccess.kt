@@ -145,9 +145,53 @@ class AbobycAccess : AccessibilityService() {
 
     private val main = Handler(Looper.getMainLooper())
 
+    @Volatile
+    private var full = false
+    private val calm = Runnable { setFull(false) }
+
+    /**
+     * Слежение за всем экраном тормозит весь телефон, поэтому включаем его только
+     * на время команды; через 45 секунд без обращений возвращаемся к лёгкому режиму.
+     * Возвращает true, если режим только что включился.
+     */
+    fun boost(): Boolean {
+        main.removeCallbacks(calm)
+        main.postDelayed(calm, 45000L)
+        if (full) return false
+        setFull(true)
+        return true
+    }
+
+    private fun setFull(on: Boolean) {
+        try {
+            val info = serviceInfo ?: return
+            val content = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            val all = android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+            info.eventTypes = if (on) info.eventTypes or content else info.eventTypes and content.inv()
+            info.flags = if (on) info.flags or all else info.flags and all.inv()
+            serviceInfo = info
+            full = on
+        } catch (e: Exception) {
+        }
+    }
+
+    private var seen = ""
+    private var seenAt = 0L
+
+    /** То же, что foreground(), но не чаще двух раз в секунду: запрос экрана дорогой. */
+    fun foregroundCached(): String {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - seenAt > 500L) {
+            seen = foreground()
+            seenAt = now
+        }
+        return seen
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         inst = this
+        setFull(false)
         // островок на экране блокировки появляется через службу доступности — перестроим его
         IslandService.inst?.reloadLayout()
         IslandService.restore(this)
@@ -261,6 +305,8 @@ class AbobycAccess : AccessibilityService() {
     /** Все видимые элементы текущего окна. Пусто, если открыто само ABOBYC. */
     fun nodes(max: Int = 260): List<ANode> {
         val out = ArrayList<ANode>()
+        // только что включили подробный режим: даём системе мгновение
+        if (boost() && Looper.myLooper() != Looper.getMainLooper()) Thread.sleep(180)
         val root = rootInActiveWindow ?: return out
         if (root.packageName?.toString() == packageName) return out
         walk(root, 0, out, max)

@@ -149,6 +149,7 @@ object Brain {
     }
 
     private fun work(ctx: Context, prefs: Prefs, raw: String, history: List<Msg>, say: (String) -> Unit): String {
+        AbobycAccess.inst?.boost()
         // «найди … в Яндексе»: сразу открываем поиск, без ИИ и нажатий по экрану
         WebFind.match(raw, prefs.appLang == 1)?.let { found ->
             return try {

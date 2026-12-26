@@ -81,7 +81,7 @@ object IslandRules {
         if (zone == 2) return prefs.islandOnLock && (prefs.islandMode != 1 || active)
         if (appVisible) return false
         val land = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        var real = AbobycAccess.inst?.foreground() ?: ""
+        var real = AbobycAccess.inst?.foregroundCached() ?: ""
         // шторка и системные окна не считаются сменой приложения
         if (real.contains("systemui") || real == "android" || real.contains("permissioncontroller")) real = ""
         if (real.isNotEmpty()) fg = real
@@ -498,7 +498,7 @@ class IslandService : Service(), Dialogue.Listener {
 
     /** Ставит островок на место, выбранное для текущего экрана. */
     private fun place() {
-        var real = AbobycAccess.inst?.foreground() ?: ""
+        var real = AbobycAccess.inst?.foregroundCached() ?: ""
         if (real.contains("systemui") || real == "android" || real.contains("permissioncontroller")) real = ""
         if (real.isNotEmpty()) IslandRules.fg = real
         val z = IslandRules.zoneNow(this)
