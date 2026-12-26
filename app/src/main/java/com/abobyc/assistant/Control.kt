@@ -402,6 +402,10 @@ object Agent {
         var lastTyped = ""
         var step = 0
         var fails = 0
+        var acted = false
+        var checked = false
+        var lastMove = ""
+        var repeats = 0
         var before: String? = null
         while (step < maxSteps && !cancel) {
             step++
@@ -439,8 +443,27 @@ object Agent {
             val t = o.optString("text", "")
             val why = o.optString("why", "")
             val node = if (i >= 0 && i < ol.second.size) ol.second[i] else null
+            // одно и то же действие трижды подряд — значит, застрял
+            val move = op + "|" + (node?.label ?: "") + "|" + t
+            repeats = if (move == lastMove) repeats + 1 else 0
+            lastMove = move
+            if (repeats >= 2 && (op == "click" || op == "type" || op == "long")) {
+                return Res(false, "Застрял: нажимаю «" + (node?.label ?: "").take(30) + "», а ничего не меняется")
+            }
+            if (op == "click" || op == "long" || op == "type" || op == "send") {
+                acted = true
+                checked = false
+            }
             when (op) {
-                "done" -> return Res(true, if (why.isNotEmpty()) why else "Готово")
+                "done" -> {
+                    // после действий не верим на слово: смотрим на экран ещё раз
+                    if (acted && !checked) {
+                        checked = true
+                        hist.append("ПРОВЕРКА: посмотри на элементы экрана сейчас. Видно ли, что цель выполнена? Если да — done, если нет — сделай следующий шаг.\n")
+                        continue
+                    }
+                    return Res(true, if (why.isNotEmpty()) why else "Готово")
+                }
                 "fail" -> return Res(false, if (why.isNotEmpty()) why else "Не получилось")
                 "click" -> {
                     if (node == null) hist.append("шаг ").append(step).append(": нет элемента ").append(i).append('\n')

@@ -201,12 +201,26 @@ object Brain {
             val r = aiPlan(ctx, prefs, text, history, say, true)
             if (r != null) return r
         }
+        // название приложения угадано неуверенно: пусть выберет ИИ, чтобы не открыть не то
+        if (!unknown && prefs.ai && !prefs.aiFirst && acts.any { unsureApp(ctx, it) }) {
+            val r = aiPlan(ctx, prefs, text, history, say, true)
+            if (r != null) return r
+        }
         if (unknown && prefs.ai) return viaAi(ctx, prefs, text, history, say)
         if (unknown && acts.all { it.kind == "UNKNOWN" }) {
             return "Не понял команду. Скажите «что ты умеешь» или включите ИИ в настройках."
         }
-        return runList(ctx, prefs, acts.filter { it.kind != "UNKNOWN" }, "", say)
+        return runList(ctx, prefs, acts.filter { it.kind != "UNKNOWN" }, "", say, text)
     }
+
+    private fun unsureApp(ctx: Context, a: Act): Boolean {
+        if (a.kind != "OPEN" || a.arg.isBlank()) return false
+        if (a.arg.lowercase().startsWith("камер") || a.arg.lowercase().startsWith("настройк")) return false
+        return !Exec.appSure(ctx, a.arg)
+    }
+
+    /** Простое нажатие не получилось: ИИ смотрит на экран и доделывает задачу сам. */
+    private val rescueKinds = setOf("CLICK", "TYPE", "PICK", "OPEN_CHAT", "SEND")
 
     private val uiKinds = setOf("MSG", "MSG_DRAFT", "SMS", "CLICK", "TYPE", "SEARCH", "PLAY")
     private val fillerWords = Regex("(^|\\s)(человек[а-я]*|пользовател[а-я]*|юзер[а-я]*|контакт[а-я]*|собеседник[а-я]*)(\\s|$)|@", RegexOption.IGNORE_CASE)
@@ -285,7 +299,7 @@ object Brain {
             return if (soft) null else "Не знаю, что ответить."
         }
         if (res.reply.isNotEmpty()) say(res.reply)
-        return runList(ctx, prefs, res.actions, res.reply, say)
+        return runList(ctx, prefs, res.actions, res.reply, say, text)
     }
 
     /** «Коротко»: не больше двух предложений, даже если модель разговорилась. */
@@ -298,7 +312,7 @@ object Brain {
     private fun viaAi(ctx: Context, prefs: Prefs, text: String, history: List<Msg>, say: (String) -> Unit): String =
         aiPlan(ctx, prefs, text, history, say, false) ?: "⚠ ИИ не ответил"
 
-    private fun runList(ctx: Context, prefs: Prefs, acts: List<Act>, head: String, say: (String) -> Unit): String {
+    private fun runList(ctx: Context, prefs: Prefs, acts: List<Act>, head: String, say: (String) -> Unit, goal: String): String {
         val out = ArrayList<String>()
         for ((idx, a) in acts.withIndex()) {
             if (stopFlag) {
@@ -329,7 +343,7 @@ object Brain {
                     out.add("✗ Отменено")
                     break
                 }
-                val r = Agent.run(ctx, prefs, a.arg, 12, true, say)
+                val r = Agent.run(ctx, prefs, a.arg, 16, true, say)
                 out.add((if (r.ok) "✓ " else "✗ ") + r.msg)
                 if (!r.ok) break
                 continue
@@ -365,6 +379,20 @@ object Brain {
                 break
             }
             val r = Exec.run(ctx, a)
+            if (!r.ok && rescueKinds.contains(a.kind) && prefs.ai && prefs.visualControl && AbobycAccess.inst != null && !stopFlag) {
+                say("Не получилось сразу, смотрю на экран…")
+                val done = out.joinToString("; ")
+                val task = "Пользователь попросил: «" + goal + "». " + (if (done.isEmpty()) "" else "Уже сделано: " + done + ". ") +
+                    "Не получилось: " + r.msg + ". Доделай по экрану только то, о чём просили."
+                if (Macros.danger.containsMatchIn(goal) && !Confirm.ask(prefs, "Действие: " + goal)) {
+                    out.add("✗ Отменено")
+                    break
+                }
+                val g = Agent.run(ctx, prefs, task, 12, true, say)
+                out.add((if (g.ok) "✓ " else "✗ ") + g.msg)
+                // ИИ доделывал всю просьбу, поэтому оставшиеся шаги не повторяем
+                break
+            }
             if (r.ok && toggles.contains(a.kind)) lastAct = a
             if (r.msg.isNotEmpty()) out.add((if (r.ok) "✓ " else "✗ ") + r.msg)
             if (!r.ok && (a.kind == "OPEN" || a.kind == "MSG" || a.kind == "MSG_DRAFT" || a.kind == "SMS" || a.kind == "OPEN_CHAT" || a.kind == "PICK")) {

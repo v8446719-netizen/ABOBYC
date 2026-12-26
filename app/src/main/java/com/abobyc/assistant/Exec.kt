@@ -308,11 +308,22 @@ object Exec {
 
             "CLICK" -> {
                 val acc = AbobycAccess.inst ?: return needAccess(ctx)
-                for (attempt in 0 until 2) {
+                for (attempt in 0 until 3) {
+                    val before = acc.outline().first
                     for (v in AbobycAccess.variants(a.arg)) {
-                        if (acc.clickText(v)) return Res(true, "Нажал «" + a.arg + "»")
+                        if (acc.clickText(v)) {
+                            // проверяем, что нажатие что-то изменило (повторно не жмём, чтобы не переключить обратно)
+                            acc.settle(1200L, 250L)
+                            return if (acc.outline().first != before) Res(true, "Нажал «" + a.arg + "»")
+                            else Res(true, "Нажал «" + a.arg + "», но на экране ничего не изменилось. Проверьте")
+                        }
                     }
+                    // кнопка может быть ниже: ждём загрузку, потом прокручиваем
                     if (attempt == 0) acc.settle(1200L, 250L)
+                    else if (attempt == 1) {
+                        acc.scroll(true)
+                        acc.settle(900L, 250L)
+                    }
                 }
                 return Res(false, "Не нашёл на экране «" + a.arg + "»")
             }
@@ -563,8 +574,13 @@ object Exec {
         val acc = AbobycAccess.inst
         if (acc != null && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             // ждём, пока приложение действительно появится на экране
-            acc.waitForeground(f.second, 4500L)
+            var shown = acc.waitForeground(f.second, 4500L)
+            if (!shown) {
+                start(ctx, li)
+                shown = acc.waitForeground(f.second, 3000L)
+            }
             acc.settle(1600L, 260L)
+            if (!shown) return Res(true, "Запустил " + f.first + ", но не вижу, что оно открылось")
         }
         return Res(true, "Открыл " + f.first)
     }
