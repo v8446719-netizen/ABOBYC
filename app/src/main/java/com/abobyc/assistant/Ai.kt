@@ -501,7 +501,16 @@ object Ai {
     @Volatile
     private var lastGoodAt = 0L
 
+    /** Отказ из-за страны, а не из-за ключа (без VPN в России так отвечают некоторые сервисы). */
+    private val region = Regex(
+        "location is not supported|not (?:available|supported) in your (?:country|region|location)|unsupported[_ ]country|country, region, or territory",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun regionBlocked(r: HttpRes): Boolean = r.code == 451 || ((r.code == 400 || r.code == 403) && region.containsMatchIn(r.text))
+
     private fun errText(r: HttpRes, p: Provider): String {
+        if (regionBlocked(r)) return p.name + ": не работает из вашей страны без VPN, беру другой сервис."
         return when (r.code) {
             401, 403 -> p.name + ": ключ не подошёл (код " + r.code + "). Проверьте ключ в настройках."
             402 -> if (p.needsKey) p.name + ": нужна оплата или лимит ключа исчерпан (код 402)." else p.name + ": бесплатный лимит на сегодня исчерпан, подождите."
@@ -738,6 +747,11 @@ object Ai {
                 }
                 lastErr = errText(r, p)
                 markFail(p.id, r.code, p.needsKey, lastErr)
+                if (regionBlocked(r)) {
+                    // на 6 часов убираем в конец очереди, чтобы не тратить на него время
+                    h(p.id).deadUntil = System.currentTimeMillis() + 6L * 3600L * 1000L
+                    return Pair(null, lastErr)
+                }
                 if (r.code == 402 || r.code == 429 || r.code in 500..599) {
                     cool[p.id] = System.currentTimeMillis() + (if (r.retry > 0) r.retry * 1000L else 40000L)
                 }
