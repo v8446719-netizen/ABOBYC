@@ -149,6 +149,11 @@ object Brain {
 
     private fun work(ctx: Context, prefs: Prefs, raw: String, history: List<Msg>, say: (String) -> Unit): String {
         AbobycAccess.inst?.boost()
+        if (Regex("(какой|что за|какая модель)\\s.*(проц(ессор\\S*)?|телефон)(\\s+у меня|\\s+на телефоне)?[?.!]*$|^(what|which) (processor|phone) ", RegexOption.IGNORE_CASE).containsMatchIn(raw.trim())) {
+            val chip = if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL else android.os.Build.HARDWARE
+            return "Телефон: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ". Процессор: " + chip +
+                ", ядер: " + Runtime.getRuntime().availableProcessors() + "."
+        }
         // «найди … в Яндексе»: сразу открываем поиск, без ИИ и нажатий по экрану
         WebFind.match(raw, prefs.searchGoogle)?.let { found ->
             return if (Web.open(ctx, found.url())) "✓ Ищу: " + found.text else "✗ Не нашёл браузер для поиска"

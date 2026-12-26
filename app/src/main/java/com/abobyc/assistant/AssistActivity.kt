@@ -77,7 +77,7 @@ class AssistActivity : Activity(), Dialogue.Listener {
         sheet.orientation = LinearLayout.VERTICAL
         sheet.isClickable = true
         val back = GradientDrawable()
-        back.setColor(C.alpha(C.CARD, 248))
+        back.setColor(C.alpha(C.CARD, 255))
         val r = dp(22).toFloat()
         back.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         sheet.background = back
@@ -103,18 +103,21 @@ class AssistActivity : Activity(), Dialogue.Listener {
 
         msgs = LinearLayout(this)
         msgs.orientation = LinearLayout.VERTICAL
-        val maxH = (resources.displayMetrics.heightPixels * 0.18f).toInt()
+        val maxH = (resources.displayMetrics.heightPixels * 0.30f).toInt()
         scroll = object : ScrollView(this) {
             override fun onMeasure(w: Int, h: Int) {
                 super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
             }
         }
         scroll.addView(msgs)
+        // текст у края плавно гаснет, а не обрезается по середине строки
+        scroll.isVerticalFadingEdgeEnabled = true
+        scroll.setFadingEdgeLength(dp(18))
         sheet.addView(scroll, LinearLayout.LayoutParams(MATCH, WRAP))
 
         status = tv("", 11f, C.SUB)
         status.gravity = Gravity.CENTER
-        status.setPadding(0, dp(2), 0, dp(2))
+        status.setPadding(0, dp(8), 0, dp(10))
         sheet.addView(status, LinearLayout.LayoutParams(MATCH, WRAP))
 
         val quick = LinearLayout(this)
