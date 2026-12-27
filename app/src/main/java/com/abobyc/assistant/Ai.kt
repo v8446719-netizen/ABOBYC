@@ -76,7 +76,7 @@ object Ai {
             listOf("openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b", "llama-3.1-8b-instant"), true,
             "https://console.groq.com/keys",
             "Бесплатный ключ, самый быстрый. Может понадобиться VPN",
-            "meta-llama/llama-4-scout-17b-16e-instruct"
+            "qwen/qwen3.8-27b"
         ),
         Provider(
             "openrouter", "OpenRouter (бесплатные модели)",
@@ -729,8 +729,10 @@ object Ai {
                 lastHttp = System.currentTimeMillis()
                 if (r.code in 200..299) {
                     try {
-                        val c = JSONObject(r.text).getJSONArray("choices").getJSONObject(0)
+                        var c = JSONObject(r.text).getJSONArray("choices").getJSONObject(0)
                             .getJSONObject("message").optString("content", "")
+                        // некоторые модели пишут свои рассуждения: их не показываем и не читаем вслух
+                        c = c.replace(Regex("<think>[\\s\\S]*?(</think>|$)"), "").trim()
                         if (c.isBlank() || c == "null") {
                             lastErr = p.name + ": пустой ответ"
                             break
