@@ -547,6 +547,7 @@ QR-код=>QR code
 Нажал «{}», но на экране ничего не изменилось. Проверьте=>Tapped «{}», but nothing changed on the screen. Please check
 Запустил {}, но не вижу, что оно открылось=>Launched {}, but I can't see that it opened
 Застрял: нажимаю «{}», а ничего не меняется=>Stuck: tapping «{}», but nothing changes
+Бесплатно без регистрации, видит картинки, 2 запроса в минуту=>Free without sign-up, sees pictures, 2 requests per minute
 ⚡ Заряжается=>⚡ Charging
 ОК=>OK
 Орёл!=>Heads!

@@ -53,7 +53,8 @@ object Ai {
             "ovh", "Без ключа (OVHcloud)",
             "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
             listOf("gpt-oss-120b", "Qwen3.6-27B", "Qwen3.8-27B"), false, "",
-            "Бесплатно без регистрации, 2 запроса в минуту"
+            "Бесплатно без регистрации, видит картинки, 2 запроса в минуту",
+            "Qwen3.8-27B"
         ),
         Provider(
             "deepseek", "DeepSeek",
@@ -117,7 +118,8 @@ object Ai {
             "https://models.github.ai/inference/chat/completions",
             listOf("openai/gpt-4.1-mini", "openai/gpt-4.1", "meta/llama-3.3-70b-instruct"), true,
             "https://github.com/settings/tokens",
-            "Бесплатно с токеном GitHub (право models:read)"
+            "Бесплатно с токеном GitHub (право models:read)",
+            "openai/gpt-4.1-mini"
         ),
         Provider(
             "siliconflow", "SiliconFlow",
